@@ -1,0 +1,44 @@
+{% set H = extra.history %}
+{% set S = H.sum %}
+{% set unit = METER[module].unit %}
+{% set qs = "rodzaj=" ~ (H.kind|urlencode) ~ "&rok=" ~ (H.year|urlencode) %}
+<section class="section" id="historia">
+  <div class="section-head"><h2>Historia serwisowa{{ count(H.total) }}</h2>
+    <div class="row no-print">
+      {% if H.total %}<a class="btn btn-sm" href="{{ here }}/historia/druk?{{ qs }}">{{ icon("printer") }}Drukuj</a>
+      <a class="btn btn-sm" href="/eksport/historia/{{ module }}/{{ obj.id }}.xlsx?{{ qs }}">{{ icon("download") }}Excel</a>{% endif %}
+      {% if P.edit %}<a class="btn btn-sm btn-primary" href="{{ here }}/historia/nowy">{{ icon("plus") }}Dodaj wpis</a>{% endif %}
+    </div></div>
+  {% if H.total %}
+  <div class="card card-pad stack">
+    <dl class="bal">
+      <div><dt>Ostatni przegląd</dt><dd class="txt">{{ S.inspection.done_on|d if S.inspection else "—" }}</dd></div>
+      <div><dt>Ostatni serwis</dt><dd class="txt">{{ S.service.done_on|d if S.service else "—" }}</dd></div>
+      <div><dt>{{ METER[module].label }}</dt><dd class="txt">{{ (S.meter.meter|meter ~ " " ~ unit) if S.meter else "—" }}</dd>{% if S.meter %}<small>{{ S.meter.done_on|d }}</small>{% endif %}</div>
+      {% if P.edit %}<div><dt>Koszty w tym roku</dt><dd class="txt">{{ S.cost_year|money }}</dd><small>łącznie {{ S.cost_total|money }}</small></div>{% endif %}
+    </dl>
+    <form method="get" action="{{ here }}#historia" class="row no-print">
+      <select name="rodzaj" class="select-sm" aria-label="Rodzaj wpisu" data-autosubmit><option value="">wszystkie rodzaje</option>{% for k, l in H.kinds.items() %}<option value="{{ k }}" {{ 'selected' if H.kind == k }}>{{ l }}</option>{% endfor %}</select>
+      <select name="rok" class="select-sm" aria-label="Rok" data-autosubmit><option value="">wszystkie lata</option>{% for y in S.years %}<option {{ 'selected' if H.year == y }}>{{ y }}</option>{% endfor %}</select>
+      <noscript><button class="btn btn-sm">Filtruj</button></noscript>
+      {% if H.kind or H.year %}<a class="small" href="{{ here }}#historia">Wyczyść filtr</a><span class="small muted">Wpisów: {{ H.rows|length }}{% if P.edit %} · {{ H.filtered_cost|money }}{% endif %}</span>{% endif %}
+    </form>
+    <ol class="timeline" data-fold="Historia serwisowa">
+      {% for r in H.rows %}
+      <li>
+        <div class="tl-head"><strong>{{ r.done_on|d }}</strong><span class="pill">{{ r.kind_label }}</span>
+          {% if r.result %}<span class="status s-{{ {'pozytywny': 'ok', 'z_uwagami': 'soon', 'negatywny': 'overdue'}[r.result] }}">{{ r.result_label }}</span>{% endif %}
+          <span class="tl-acts">{% if P.edit and r.cost is not none %}<strong>{{ r.cost|money }}</strong>{% endif %}
+          {% if P.edit %}<a class="btn btn-sm btn-ghost btn-icon no-print" href="/historia/{{ r.id }}/edycja" aria-label="Edytuj wpis z {{ r.done_on|d }}">{{ icon("edit") }}</a>{% endif %}
+          {% if P.delete %}{{ confirm_delete("/historia/" ~ r.id ~ "/usun", "Usuń wpis", "Usunąć wpis z " ~ (r.done_on|d) ~ " z historii serwisowej?" ~ (" Termin zostanie na liście wykonanych." if r.term_id else " Dołączone pliki też zostaną usunięte."), btn_class="btn btn-sm btn-ghost no-print", btn_text="") }}{% endif %}</span>
+        </div>
+        {% if r.description %}<p class="small" style="white-space:pre-line">{{ r.description }}</p>{% endif %}
+        <p class="small muted tl-meta">{% if r.meter is not none %}<span>{{ r.meter|meter }} {{ unit }}</span>{% endif %}{% if r.contractor %}<span>{{ r.contractor }}</span>{% endif %}{% if r.invoice %}<span>faktura {{ r.invoice }}</span>{% endif %}{% if r.term_id %}<a href="/terminy/{{ r.term_id }}">termin</a>{% endif %}</p>
+        {% if r.custom %}<p class="small tl-meta">{% for n, x in r.custom %}<span><span class="muted">{{ n }}:</span> {{ x }}</span>{% endfor %}</p>{% endif %}
+        {% if r.files %}<p class="small tl-files">{% for a in r.files %}<a href="/zalaczniki/{{ a.id }}" target="_blank" rel="noopener">{{ icon("clip") }}{{ a.original_name }}</a>{% endfor %}</p>{% endif %}
+      </li>
+      {% else %}<li class="muted small">Brak wpisów dla wybranego filtra.</li>{% endfor %}
+    </ol>
+  </div>
+  {% else %}<div class="card card-pad"><p class="small muted">Brak wpisów. Pojawią się po oznaczeniu terminu jako wykonany{% if P.edit %} albo po naciśnięciu „Dodaj wpis”{% endif %}.</p></div>{% endif %}
+</section>

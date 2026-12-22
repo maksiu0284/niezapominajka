@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, errors_box with context %}
+{% block title %}Limity urlopów{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/urlopy">Urlopy</a></div>
+<div class="page-head"><div><h1>Limity urlopów na {{ year }} rok</h1><p class="sub">Ile dni przysługuje każdemu pracownikowi</p></div>
+  <div class="page-actions"><a class="btn" href="/urlopy/limity?rok={{ year - 1 }}">{{ icon("back") }}{{ year - 1 }}</a><a class="btn" href="/urlopy/limity?rok={{ year + 1 }}">{{ year + 1 }}<span class="flip">{{ icon("back") }}</span></a></div></div>
+{{ errors_box(errors) }}
+{% if rows %}
+{% if rows|selectattr("hint_year")|list %}<div class="notice">{{ icon("info") }}<span class="grow">Pola oznaczone „podpowiedź” zawierają limit z wcześniejszego roku. Zaczną obowiązywać po naciśnięciu „Zapisz limity”.</span></div>{% endif %}
+<form method="post" action="/urlopy/limity" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="year" value="{{ year }}">
+  <div class="card table-wrap scroll-y"><table class="table resp limits">
+    <thead><tr><th>Pracownik</th><th>Limit roczny</th><th>W tym na żądanie</th><th>Zaległy</th><th>Pozostało teraz</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr><td><a href="/m/employees/{{ r.id }}#urlopy"><strong>{{ r.last_name }} {{ r.first_name }}</strong></a>{% if r.hint_year %}<br><span class="pill">podpowiedź z {{ r.hint_year }}</span>{% endif %}</td>
+        <td data-l="Limit roczny"><input type="number" name="days_{{ r.id }}" min="0" max="366" value="{{ r.days }}" aria-label="Limit roczny: {{ r.first_name }} {{ r.last_name }}"></td>
+        <td data-l="Na żądanie"><input type="number" name="on_demand_{{ r.id }}" min="0" max="366" value="{{ r.on_demand }}" aria-label="Na żądanie: {{ r.first_name }} {{ r.last_name }}"></td>
+        <td data-l="Zaległy"><input type="number" name="carry_over_{{ r.id }}" min="0" max="366" value="{{ r.carry_over }}" placeholder="auto: {{ r.balance.carry_auto }}" aria-label="Zaległy: {{ r.first_name }} {{ r.last_name }}"></td>
+        <td data-l="Pozostało teraz">{% if r.saved %}<strong {% if r.balance.left < 0 %}class="neg"{% endif %}>{{ r.balance.left }}</strong>{% else %}<span class="muted">—</span>{% endif %}</td></tr>
+    {% endfor %}</tbody></table></div>
+  <ul class="small muted">
+    <li>„Zaległy” zostaw puste, a program sam przeniesie niewykorzystane dni z poprzedniego roku. Przy pierwszym roku pracy z modułem wpisz tę liczbę ręcznie.</li>
+    <li>Dni na żądanie są częścią limitu rocznego, nie dodatkiem do niego.</li>
+    <li>Kolejność odliczania: {{ "najpierw urlop zaległy" if carry_first else "najpierw urlop bieżący" }}.{% if is_owner %} Zmienisz ją w <a href="/panel/ustawienia">Ustawieniach</a>.{% endif %}</li>
+  </ul>
+  <div class="form-actions"><a class="btn" href="/urlopy">Anuluj</a><span class="spacer"></span><button class="btn btn-primary" type="submit">{{ icon("check") }}Zapisz limity</button></div>
+</form>
+{% else %}<div class="card empty">{{ icon("users") }}<h3>Brak pracowników</h3></div>{% endif %}
+{% endblock %}

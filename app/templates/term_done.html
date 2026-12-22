@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, errors_box with context %}
+{% from "macros.html" import icon, errors_box, history_fields with context %}
 {% block title %}Oznacz jako wykonane{% endblock %}
 {% block content %}
 <div class="crumbs"><a href="/terminy/{{ term.id }}">{{ term.display_title }}</a></div>
@@ -11,10 +11,17 @@
   {{ errors_box(errors) }}
   <div class="form-grid">
     <div class="field"><label for="done_date">Data wykonania <span class="req">*</span></label>
-      <input type="date" name="done_date" id="done_date" value="{{ today }}" max="{{ today }}" required></div>
-    <div class="field full"><label for="done_note">Notatka</label>
-      <textarea name="done_note" id="done_note" rows="2" placeholder="np. wynik badania, nr faktury, przebieg"></textarea></div>
+      <input type="date" name="done_date" id="done_date" value="{{ form.done_date or today }}" max="{{ today }}" required></div>
+    <div class="field full" id="note-field"><label for="done_note">Notatka</label>
+      <textarea name="done_note" id="done_note" rows="2" placeholder="np. wynik badania, nr faktury, przebieg">{{ form.done_note or "" }}</textarea></div>
   </div>
+  {% if term.module in HISTORY_MODULES %}
+  <div class="recur-box stack">
+    <label class="check"><input type="checkbox" name="to_history" value="1" id="to_history" {{ 'checked' if entry.on }} data-toggle-box="history-fields" data-toggle-off="note-field">
+      <span><strong>Wpis do historii serwisowej</strong><br><span class="muted xs">Zostanie w karcie razem z dokumentami. Wymagana jest data wykonania i pola z gwiazdką, resztę możesz pominąć.</span></span></label>
+    <div class="form-grid" id="history-fields" {% if not entry.on %}hidden{% endif %}>{{ history_fields(entry, term.module, cvalues, True) }}</div>
+  </div>
+  {% endif %}
   <div class="recur-box stack">
     <label class="check"><input type="checkbox" name="plan_next" value="1" id="plan_next" {{ 'checked' if next_date or term.recurring }} data-plan-next>
       <span><strong>Zaplanuj kolejny termin</strong>{% if term.recurring %}<br><span class="muted xs">Cykl: co {{ term.interval_value }} {{ UNITS[term.interval_unit] }}, liczony od {{ "daty terminu" if base_mode == "due" else "daty wykonania" }}.</span>{% endif %}</span></label>

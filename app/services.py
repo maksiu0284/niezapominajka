@@ -69,7 +69,7 @@ def object_display(module, row):
     if module == "employees":
         return f"{row['first_name']} {row['last_name']}"
     if module == "vehicles":
-        return f"{row['name']} ({row['registration']})"
+        return f"{row['name']} ({row['registration']})" if row.get("name") else row["registration"]
     if module == "machines":
         inv = f" ({row['inventory_number']})" if row.get("inventory_number") else ""
         return f"{row['name']}{inv}"
@@ -77,6 +77,8 @@ def object_display(module, row):
 
 
 def object_order(module):
+    if module == "vehicles":
+        return "COALESCE(NULLIF(name,''), registration) COLLATE NOCASE"
     return "last_name, first_name" if module == "employees" else "name"
 
 
@@ -289,28 +291,34 @@ def to_csv(headers, rows):
 
 
 def to_xlsx(title, headers, rows):
+    return to_xlsx_sheets([(title, headers, rows)])
+
+
+def to_xlsx_sheets(sheets):
+    """Plik Excela z jednym lub kilkoma arkuszami: [(tytuł, nagłówki, wiersze), …]."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
 
     wb = Workbook()
-    ws = wb.active
-    ws.title = title[:31]
-    ws.append(headers)
-    for cell in ws[1]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="2F4A55")
-    for r in rows:
-        ws.append(["" if v is None else v for v in r])
-    # Teksty zapisujemy zawsze jako tekst – nawet "=..." nie stanie się formułą.
-    for row in ws.iter_rows():
-        for cell in row:
-            if isinstance(cell.value, str) and cell.value.startswith(_FORMULA_START):
-                cell.data_type = "s"
-    for i, h in enumerate(headers, 1):
-        width = max([len(str(h))] + [len(str(r[i - 1] or "")) for r in rows[:500]]) + 2
-        ws.column_dimensions[get_column_letter(i)].width = min(width, 60)
-    ws.freeze_panes = "A2"
+    wb.remove(wb.active)
+    for title, headers, rows in sheets:
+        ws = wb.create_sheet(title[:31])
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="2F4A55")
+        for r in rows:
+            ws.append(["" if v is None else v for v in r])
+        # Teksty zapisujemy zawsze jako tekst – nawet "=..." nie stanie się formułą.
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and cell.value.startswith(_FORMULA_START):
+                    cell.data_type = "s"
+        for i, h in enumerate(headers, 1):
+            width = max([len(str(h))] + [len(str(r[i - 1] or "")) for r in rows[:500]]) + 2
+            ws.column_dimensions[get_column_letter(i)].width = min(width, 60)
+        ws.freeze_panes = "A2"
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -451,7 +459,8 @@ def _ics_fold(line):
     return "\r\n ".join(parts)
 
 
-def terms_to_ics(terms, settings, base_url=""):
+def terms_to_ics(terms, settings, base_url="", leaves=()):
+    """leaves: [(id, tytuł, pierwszy dzień, ostatni dzień)] – ciągłe okresy urlopów."""
     company = settings.get("company_name") or config.APP_NAME
     stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:-//{config.APP_NAME}//{config.APP_VERSION}//PL",
@@ -489,5 +498,11 @@ def terms_to_ics(terms, settings, base_url=""):
             lines += ["BEGIN:VALARM", "ACTION:DISPLAY", f"DESCRIPTION:{_ics_escape(t['display_title'])}",
                       f"TRIGGER:-P{remind}D", "END:VALARM"]
         lines.append("END:VEVENT")
+    for lid, title, start, end in leaves:
+        lines += [
+            "BEGIN:VEVENT", f"UID:urlop-{lid}-{start.strftime('%Y%m%d')}@niezapominajka", f"DTSTAMP:{stamp}",
+            f"DTSTART;VALUE=DATE:{start.strftime('%Y%m%d')}",
+            f"DTEND;VALUE=DATE:{(end + timedelta(days=1)).strftime('%Y%m%d')}",
+            f"SUMMARY:{_ics_escape(title)}", "CATEGORIES:Urlopy", "TRANSP:TRANSPARENT", "END:VEVENT"]
     lines.append("END:VCALENDAR")
     return "\r\n".join(_ics_fold(x) for x in lines) + "\r\n"

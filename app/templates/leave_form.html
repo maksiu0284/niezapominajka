@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, errors_box, confirm_delete with context %}
+{% block title %}{{ "Edycja urlopu" if editing else "Dodaj urlop" }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ back }}">Wróć</a></div>
+<div class="page-head"><h1>{{ "Edycja urlopu lub nieobecności" if editing else "Dodaj urlop lub nieobecność" }}</h1>
+  {% if editing %}<div class="page-actions">{{ confirm_delete("/urlopy/" ~ editing.id ~ "/usun", "Usuń wpis", "Usunąć ten wpis razem z przypomnieniem? Zaznaczone dni wrócą do puli.", back) }}</div>{% endif %}</div>
+
+<form method="post" action="{{ '/urlopy/%s/edycja'|format(editing.id) if editing else '/urlopy/nowy' }}" class="card card-pad form" style="max-width:760px" data-leave-form data-leave="{{ data|tojson|forceescape }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
+  {{ errors_box(errors) }}
+  <div class="form-grid">
+    <div class="field"><label for="employee_id">Pracownik <span class="req">*</span></label>
+      <select name="employee_id" id="employee_id" required><option value="">— wybierz —</option>
+        {% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if v.employee_id == e.id }}>{{ e.last_name }} {{ e.first_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="kind">Rodzaj <span class="req">*</span></label>
+      <select name="kind" id="kind">
+        <optgroup label="Odliczane od limitu">{% for k, x in LEAVE_KINDS.items() if x.limit %}<option value="{{ k }}" {{ 'selected' if v.kind == k }}>{{ x.label }}</option>{% endfor %}</optgroup>
+        <optgroup label="Poza limitem">{% for k, x in LEAVE_KINDS.items() if not x.limit %}<option value="{{ k }}" {{ 'selected' if v.kind == k }} {{ 'data-restricted' if x.restricted }}>{{ x.label }}</option>{% endfor %}</optgroup></select></div>
+  </div>
+
+  <div class="field">
+    <span class="label" id="picker-label">Dni wliczane do urlopu <span class="req">*</span></span>
+    <input type="hidden" name="days" id="days" value="{{ v.days|join(',') }}">
+    <div class="picker" data-picker role="group" aria-labelledby="picker-label">
+      <div class="picker-nav"><button type="button" class="btn btn-icon" data-prev aria-label="Poprzedni miesiąc">{{ icon("back") }}</button>
+        <strong data-month aria-live="polite"></strong>
+        <button type="button" class="btn btn-icon flip" data-next aria-label="Następny miesiąc">{{ icon("back") }}</button></div>
+      <div class="picker-week" aria-hidden="true"><span>Pn</span><span>Wt</span><span>Śr</span><span>Cz</span><span>Pt</span><span>So</span><span>Nd</span></div>
+      <div class="picker-days" data-days></div>
+      <p class="xs" data-holidays></p>
+    </div>
+    <span class="hint">Zaznacz każdy dzień, który ma się liczyć. Weekendy i święta są tylko oznaczone, program ich nie pomija ani nie dolicza.</span>
+  </div>
+  <details class="recur-box"><summary>Zaznacz dłuższy okres</summary>
+    <div class="form-grid mt-4">
+      <div class="field"><label for="range_from">Od</label><input type="date" id="range_from"></div>
+      <div class="field"><label for="range_to">Do</label><input type="date" id="range_to"></div>
+    </div>
+    <div class="row mt-4"><button type="button" class="btn btn-sm" data-range="work">Zaznacz dni robocze</button>
+      <button type="button" class="btn btn-sm" data-range="all">Zaznacz wszystkie dni</button>
+      <span class="xs muted">Potem możesz odznaczyć pojedyncze dni.</span></div></details>
+  <div class="leave-sum" data-summary aria-live="polite"></div>
+  <div><button type="button" class="btn btn-sm btn-ghost" data-clear>{{ icon("x") }}Wyczyść zaznaczenie</button></div>
+
+  <div class="field"><label for="note">Notatka</label><input type="text" name="note" id="note" maxlength="500" value="{{ v.note or '' }}">
+    <span class="hint">Widzą ją osoby z podglądem pracowników.</span></div>
+
+  <div class="recur-box stack" id="remind-box">
+    <label class="check"><input type="checkbox" name="remind" value="1" {{ 'checked' if v.remind }} data-toggle-box="remind-fields">
+      <span><strong>Przypomnij przed urlopem</strong><br><span class="muted xs">Program doda termin w karcie pracownika i użyje ustawionych powiadomień.</span></span></label>
+    <div class="form-grid" id="remind-fields" {% if not v.remind %}hidden{% endif %}>
+      <div class="field"><label for="remind_days">Ile dni wcześniej</label><input type="number" name="remind_days" id="remind_days" min="0" max="365" value="{{ v.remind_days if v.remind_days is not none else '' }}"></div>
+      <div class="field"><label for="responsible">Kogo powiadomić</label><select name="responsible" id="responsible"><option value="">— nikogo, tylko na liście —</option>
+        {% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if v.responsible == e.id }}>{{ e.last_name }} {{ e.first_name }}</option>{% endfor %}</select></div>
+    </div>
+  </div>
+  <div class="form-actions"><a class="btn" href="{{ back }}">Anuluj</a><span class="spacer"></span>
+    <button class="btn btn-primary" type="submit">{{ icon("check") }}Zapisz</button></div>
+</form>
+{% endblock %}

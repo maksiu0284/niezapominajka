@@ -32,7 +32,7 @@
     <span class="ph">{% if o.photo_path %}<img src="/zdjecie/{{ module }}/{{ o.id }}" alt="" loading="lazy">{% elif module == "employees" %}{{ initials(o.display) }}{% else %}{{ icon(meta.icon) }}{% endif %}</span>
     <span class="info">
       <span class="name">{{ o.display }}</span>
-      {% set parts = [] %}{% for fname in meta.list_fields %}{% if o[fname] %}{% set _ = parts.append(o[fname]|string) %}{% endif %}{% endfor %}{% if o.responsible %}{% set _ = parts.append(o.responsible.first_name ~ " " ~ o.responsible.last_name) %}{% endif %}
+      {% set parts = [] %}{% for fname in meta.list_fields %}{% if o[fname] and o[fname] != o.display and "(" ~ o[fname] ~ ")" not in o.display %}{% set _ = parts.append(o[fname]|string) %}{% endif %}{% endfor %}{% if o.responsible %}{% set _ = parts.append(o.responsible.first_name ~ " " ~ o.responsible.last_name) %}{% endif %}
       <span class="meta">{{ parts|join(" · ") }}&nbsp;</span>
       <span class="next">
         {% if o.next_term %}

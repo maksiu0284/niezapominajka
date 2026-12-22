@@ -5,6 +5,7 @@ Copyright (C) 2026 Maksymilian Staszewski <maksymilianstaszewski@gmail.com>
 Licencja: GNU AGPL-3.0 – https://github.com/maksiu0284/niezapominajka
 """
 import json
+import re
 import secrets
 import threading
 import time
@@ -20,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile
 
-from . import config, db, files, notify, security, services as svc, sessions, totp
+from . import config, db, files, history as hist, leave, notify, security, services as svc, sessions, totp
 
 # ======================================================================
 #  START APLIKACJI
@@ -35,6 +36,7 @@ def _worker():
             s = db.get_settings()
             if tick % 30 == 0:
                 sessions.purge_expired()
+                leave.close_past_terms()
             if s.get("setup_done") == "1":
                 if tick % 60 == 0:
                     age = svc.last_auto_backup_age_hours()
@@ -119,6 +121,8 @@ templates.env.globals.update(
     AUTHOR=config.AUTHOR, AUTHOR_EMAIL=config.AUTHOR_EMAIL, USER_CHANNELS=config.USER_CHANNELS,
     update_available=svc.update_available, REMOTE_MODES=config.REMOTE_MODES,
     lan_url=lambda: f"http://{svc.lan_address()}:{config.PORT}",
+    LEAVE_KINDS=config.LEAVE_KINDS, FILE_CATEGORIES=config.FILE_CATEGORIES, history_kinds=hist.kinds, SECTIONS={**config.MODULES, **config.HISTORY_SECTIONS},
+    history_custom=lambda module: svc.custom_fields(hist.section(module)), HISTORY_RESULTS=config.HISTORY_RESULTS, METER=config.METER, HISTORY_MODULES=config.HISTORY_MODULES,
 )
 
 
@@ -318,7 +322,8 @@ def remove_file(stored_name):
         p.unlink(missing_ok=True)
 
 
-async def save_attachments(c: Ctx, form, module, object_id=None, term_id=None):
+async def save_attachments(c: Ctx, form, module, object_id=None, term_id=None, history_id=None):
+    category = form.get("file_category") if form.get("file_category") in config.FILE_CATEGORIES else None
     errors, saved = [], 0
     for up in form.getlist("files"):
         if not isinstance(up, UploadFile) or not up.filename:
@@ -329,23 +334,28 @@ async def save_attachments(c: Ctx, form, module, object_id=None, term_id=None):
             errors.append(str(e))
             continue
         aid = db.execute(
-            """INSERT INTO attachments(module,object_id,term_id,original_name,stored_name,mime,size,uploaded_by,uploaded_at)
-               VALUES(?,?,?,?,?,?,?,?,?)""",
-            (module, object_id, term_id, Path(up.filename).name, stored, mime, size, c.user["id"], db.now_str()),
+            """INSERT INTO attachments(module,object_id,term_id,original_name,stored_name,mime,size,uploaded_by,uploaded_at,
+                   category,history_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (module, object_id, term_id, Path(up.filename).name, stored, mime, size, c.user["id"], db.now_str(),
+             category, history_id),
         )
-        c.audit("upload", module, "załącznik", aid, f"Dodano załącznik {up.filename}")
+        c.audit("upload", module, "załącznik", aid, f"Dodano załącznik {up.filename}", None,
+                {"object_id": object_id, "plik": Path(up.filename).name})
         saved += 1
     for e in errors:
         flash(c.request, e, "error")
     return saved
 
 
-def attachments_for(module, object_id=None, term_id=None):
-    if term_id:
+def attachments_for(module, object_id=None, term_id=None, history_id=None):
+    if history_id:
+        rows = db.query("SELECT * FROM attachments WHERE history_id=? ORDER BY uploaded_at DESC", (history_id,))
+    elif term_id:
         rows = db.query("SELECT * FROM attachments WHERE term_id=? ORDER BY uploaded_at DESC", (term_id,))
     else:
         rows = db.query(
-            "SELECT * FROM attachments WHERE module=? AND object_id=? AND term_id IS NULL ORDER BY uploaded_at DESC",
+            "SELECT * FROM attachments WHERE module=? AND object_id=? AND term_id IS NULL AND history_id IS NULL "
+            "ORDER BY uploaded_at DESC",
             (module, object_id),
         )
     for r in rows:
@@ -883,6 +893,8 @@ def module_list(request: Request, module: str, q: str = "", widok: str = "all"):
     for t in terms:
         by_obj.setdefault(t["object_id"], []).append(t)
     emps = {e["id"]: e for e in svc.employees_brief()}
+    # Notatek poufnych nie przeszukujemy dla osób bez prawa edycji – wynik zdradzałby ich treść.
+    searchable = [f["name"] for f in visible_fields(c, module)]
     rows = []
     for o in objects:
         ts = sorted(by_obj.get(o["id"], []), key=lambda t: (order[t["status_key"]], t["due_date"]))
@@ -895,11 +907,16 @@ def module_list(request: Request, module: str, q: str = "", widok: str = "all"):
         rows.append(o)
     if q:
         ql = q.strip().lower()
-        rows = [o for o in rows if ql in " ".join(str(o.get(f["name"]) or "") for f in meta["fields"]).lower()
+        rows = [o for o in rows if ql in " ".join(str(o.get(n) or "") for n in searchable).lower()
                 or ql in o["display"].lower()]
     if widok == "alert":
         rows = [o for o in rows if o["worst"] in ("overdue", "urgent", "soon")]
     return render(request, "module_list.html", c, module=module, meta=meta, rows=rows, q=q, view=widok)
+
+
+def visible_fields(c, module):
+    """Pola karty bez pól poufnych, gdy użytkownik nie ma prawa edycji."""
+    return [f for f in config.MODULES[module]["fields"] if not f.get("restricted") or c.can(module, "edit")]
 
 
 @app.get("/m/{module}/nowy", response_class=HTMLResponse)
@@ -913,9 +930,25 @@ def object_new(request: Request, module: str):
                   custom=svc.custom_fields(module), cvalues={}, employees=svc.employees_brief())
 
 
-def _parse_object_form(module, meta, form, object_id=None):
+def parse_custom(module, form):
+    """Własne pola (cf_*) karty albo wpisu historii."""
+    cvals, errors = {}, []
+    for cf in svc.custom_fields(module):
+        raw = (form.get(f"cf_{cf['id']}") or "").strip()
+        if cf["field_type"] == "number" and raw and float_or_none(raw) is None:
+            errors.append(f"Pole „{cf['name']}” musi być liczbą.")
+        if cf["field_type"] == "date" and raw and not svc.parse_date(raw):
+            errors.append(f"Pole „{cf['name']}” musi być datą.")
+        if cf["required"] and not raw:
+            errors.append(f"Pole „{cf['name']}” jest wymagane.")
+        cvals[cf["id"]] = raw
+    return cvals, errors
+
+
+def _parse_object_form(c, module, form, object_id=None):
+    meta = config.MODULES[module]
     data, errors = {}, []
-    for f in meta["fields"]:
+    for f in visible_fields(c, module):
         raw = (form.get(f["name"]) or "").strip()
         if f.get("upper"):
             raw = " ".join(raw.upper().split())
@@ -928,7 +961,11 @@ def _parse_object_form(module, meta, form, object_id=None):
         elif f["type"] == "select":
             val = raw if raw in f["options"] else f.get("default")
         else:
-            val = raw or None
+            val = raw or f.get("blank")
+        if f["type"] == "employee" and val and not svc.get_object("employees", val):
+            val = None
+        if f["name"] == "supervisor_id" and val and val == object_id:
+            errors.append("Pracownik nie może być swoim przełożonym.")
         if f.get("required") and val in (None, ""):
             errors.append(f"Pole „{f['label']}” jest wymagane.")
         if f["type"] == "email" and val and "@" not in val:
@@ -939,16 +976,8 @@ def _parse_object_form(module, meta, form, object_id=None):
             if dup:
                 errors.append(f"{f['label']} „{val}” jest już zapisany w innym rekordzie.")
         data[f["name"]] = val
-    cvals = {}
-    for cf in svc.custom_fields(module):
-        raw = (form.get(f"cf_{cf['id']}") or "").strip()
-        if cf["field_type"] == "number" and raw and float_or_none(raw) is None:
-            errors.append(f"Pole „{cf['name']}” musi być liczbą.")
-        if cf["field_type"] == "date" and raw and not svc.parse_date(raw):
-            errors.append(f"Pole „{cf['name']}” musi być datą.")
-        if cf["required"] and not raw:
-            errors.append(f"Pole „{cf['name']}” jest wymagane.")
-        cvals[cf["id"]] = raw
+    cvals, cf_errors = parse_custom(module, form)
+    errors += cf_errors
     return data, cvals, errors
 
 
@@ -970,7 +999,7 @@ async def object_create(request: Request, module: str):
     c = ctx(request)
     c.require(module, "add")
     form = await form_data(request)
-    data, cvals, errors = _parse_object_form(module, meta, form)
+    data, cvals, errors = _parse_object_form(c, module, form)
     photo = None
     if not errors:
         try:
@@ -993,7 +1022,7 @@ async def object_create(request: Request, module: str):
 
 
 @app.get("/m/{module}/{oid}", response_class=HTMLResponse)
-def object_detail(request: Request, module: str, oid: int, historia: int = 0):
+def object_detail(request: Request, module: str, oid: int, rodzaj: str = "", rok: str = ""):
     meta = module_or_404(module)
     c = ctx(request)
     obj = svc.get_object(module, oid)
@@ -1006,18 +1035,28 @@ def object_detail(request: Request, module: str, oid: int, historia: int = 0):
     terms = svc.enrich_terms(rows, c.settings)
     open_terms = [t for t in terms if t["status"] == "open"]
     done_terms = sorted([t for t in terms if t["status"] == "done"], key=lambda t: t["done_date"] or "", reverse=True)
-    resp = None
-    if obj.get("responsible_employee_id"):
-        resp = db.one("SELECT * FROM employees WHERE id=?", (obj["responsible_employee_id"],))
+    people = {f["name"]: svc.get_object("employees", obj[f["name"]])
+              for f in meta["fields"] if f["type"] == "employee" and obj.get(f["name"])}
     extra = {}
     if module == "employees":
-        extra["vehicles"] = db.query("SELECT * FROM vehicles WHERE responsible_employee_id=? ORDER BY name", (oid,))
+        extra["vehicles"] = [dict(v, display=svc.object_display("vehicles", v)) for v in db.query(
+            f"SELECT * FROM vehicles WHERE responsible_employee_id=? ORDER BY {svc.object_order('vehicles')}", (oid,))]
         extra["machines"] = db.query("SELECT * FROM machines WHERE responsible_employee_id=? ORDER BY name", (oid,))
         extra["account"] = db.one("SELECT id, username FROM users WHERE employee_id=?", (oid,))
+        extra.update(kadry.employee_card(c, oid, open_terms))
+    if module in config.HISTORY_MODULES:
+        extra["history"] = kadry.history_card(c, module, oid, rodzaj, rok)
+        # Terminy z wpisem w historii serwisowej pokazujemy tylko w niej, bez powtarzania.
+        linked = {r["term_id"] for r in db.query(
+            "SELECT term_id FROM service_history WHERE module=? AND object_id=? AND term_id IS NOT NULL", (module, oid))}
+        extra["done_total"] = len(done_terms)
+        done_terms = [t for t in done_terms if t["id"] not in linked]
+    if c.can(module, "edit"):
+        extra["changes"] = object_changes(module, oid, 6)
     return render(request, "object_detail.html", c, module=module, meta=meta, obj=obj,
                   title=svc.object_display(module, obj), open_terms=open_terms, done_terms=done_terms,
                   custom=svc.custom_fields(module), cvalues=svc.custom_values(module, oid),
-                  attachments=attachments_for(module, oid), responsible=resp, extra=extra, own=own)
+                  attachments=attachments_for(module, oid), people=people, fields=visible_fields(c, module), extra=extra, own=own)
 
 
 @app.get("/m/{module}/{oid}/edycja", response_class=HTMLResponse)
@@ -1042,7 +1081,7 @@ async def object_update(request: Request, module: str, oid: int):
     if not before:
         raise HTTPException(404)
     form = await form_data(request)
-    data, cvals, errors = _parse_object_form(module, meta, form, oid)
+    data, cvals, errors = _parse_object_form(c, module, form, oid)
     photo = before.get("photo_path")
     if not errors:
         try:
@@ -1087,6 +1126,9 @@ async def object_delete(request: Request, module: str, oid: int):
     with db.tx() as conn:
         conn.execute("DELETE FROM attachments WHERE term_id IN (SELECT id FROM terms WHERE module=? AND object_id=?)", (module, oid))
         conn.execute("DELETE FROM attachments WHERE module=? AND object_id=?", (module, oid))
+        conn.execute("DELETE FROM custom_values WHERE module=? AND object_id IN "
+                     "(SELECT id FROM service_history WHERE module=? AND object_id=?)", (hist.section(module), module, oid))
+        conn.execute("DELETE FROM service_history WHERE module=? AND object_id=?", (module, oid))
         conn.execute("DELETE FROM terms WHERE module=? AND object_id=?", (module, oid))
         conn.execute("DELETE FROM custom_values WHERE module=? AND object_id=?", (module, oid))
         conn.execute(f"DELETE FROM {meta['table']} WHERE id=?", (oid,))
@@ -1232,6 +1274,7 @@ def term_detail(request: Request, tid: int):
                            (t["category"], t["counterparty"], tid))
     history = svc.enrich_terms(history, c.settings)
     return render(request, "term_detail.html", c, term=term, history=history,
+                  entry=db.one("SELECT id FROM service_history WHERE term_id=?", (tid,)),
                   attachments=attachments_for(t["module"], term_id=tid),
                   creator=db.one("SELECT username, full_name FROM users WHERE id=?", (t["created_by"],)) if t["created_by"] else None,
                   doer=db.one("SELECT username, full_name FROM users WHERE id=?", (t["done_by"],)) if t["done_by"] else None)
@@ -1256,8 +1299,16 @@ async def term_update(request: Request, tid: int):
     if errors:
         t["id"] = tid
         return render(request, "term_form.html", c, **_term_form_ctx(c, module, t, errors))
+    linked = db.one("SELECT id FROM leaves WHERE term_id=?", (tid,)) or \
+        db.one("SELECT id FROM employee_licenses WHERE term_id=?", (tid,))
+    if linked:  # przypomnienie z urlopu lub uprawnienia zostaje przy tym samym pracowniku
+        t["object_id"] = before["object_id"]
     t["updated_at"] = db.now_str()
-    db.execute(f"UPDATE terms SET {', '.join(k + '=?' for k in t)} WHERE id=?", list(t.values()) + [tid])
+    with db.tx() as conn:
+        conn.execute(f"UPDATE terms SET {', '.join(k + '=?' for k in t)} WHERE id=?", list(t.values()) + [tid])
+        conn.execute("UPDATE service_history SET object_id=? WHERE term_id=?", (t["object_id"], tid))
+        conn.execute("UPDATE attachments SET object_id=? WHERE term_id=?", (t["object_id"], tid))
+        conn.execute("UPDATE employee_licenses SET valid_until=? WHERE term_id=?", (t["due_date"], tid))
     await save_attachments(c, form, module, t["object_id"], tid)
     after = db.one("SELECT * FROM terms WHERE id=?", (tid,))
     e = svc.enrich_terms([after], c.settings)[0]
@@ -1272,14 +1323,17 @@ async def term_delete(request: Request, tid: int):
     t = _term_or_404(c, tid, "delete")
     form = await form_data(request)
     e = svc.enrich_terms([t], c.settings)[0]
-    files = db.query("SELECT stored_name FROM attachments WHERE term_id=?", (tid,))
+    entry = db.one("SELECT id FROM service_history WHERE term_id=?", (tid,))
+    files = [] if entry else db.query("SELECT stored_name FROM attachments WHERE term_id=?", (tid,))
     with db.tx() as conn:
+        if entry:  # wpis w historii serwisowej zostaje razem z dokumentami
+            conn.execute("UPDATE attachments SET history_id=?, term_id=NULL WHERE term_id=?", (entry["id"], tid))
         conn.execute("DELETE FROM attachments WHERE term_id=?", (tid,))
         conn.execute("DELETE FROM terms WHERE id=?", (tid,))
     for f in files:
         remove_file(f["stored_name"])
     c.audit("delete", t["module"], "termin", tid, f"Usunięto termin: {e['display_title']} – {e['object_name']}", t, None)
-    flash(request, "Usunięto termin.")
+    flash(request, "Usunięto termin." + (" Wpis w historii serwisowej pozostał w karcie." if entry else ""))
     back = safe_back(form.get("back"), f"/m/{t['module']}/{t['object_id']}" if t["object_id"] else f"/m/{t['module']}")
     return go(back)
 
@@ -1294,8 +1348,10 @@ def term_done_get(request: Request, tid: int):
     today = date.today()
     base = svc.parse_date(t["due_date"]) if t["module"] == "company" else today
     nxt = svc.add_interval(base, t["interval_value"], t["interval_unit"]) if term["recurring"] else None
+    kind, wanted = hist.suggest(t["category"], hist.kinds(t["module"]))
+    entry = {"kind": kind, "contractor": t["counterparty"], "cost": t["amount"], "on": wanted}
     return render(request, "term_done.html", c, term=term, next_date=nxt.isoformat() if nxt else "",
-                  base_mode="due" if t["module"] == "company" else "done", errors=[])
+                  base_mode="due" if t["module"] == "company" else "done", errors=[], entry=entry, cvalues={}, form={})
 
 
 @app.post("/terminy/{tid}/wykonane")
@@ -1313,8 +1369,21 @@ async def term_done_post(request: Request, tid: int):
     plan_next = bool(form.get("plan_next"))
     if plan_next and not svc.parse_date(next_date):
         errors.append("Podaj datę kolejnego terminu.")
+    entry, cvals = None, {}
+    if t["status"] == "done":  # podwójne kliknięcie „Zapisz”
+        return go(f"/terminy/{tid}")
+    if t["module"] in config.HISTORY_MODULES and form.get("to_history"):
+        entry, entry_errors = kadry.parse_history(form, t["module"], done_on=done_date)
+        cvals, cf_errors = parse_custom(hist.section(t["module"]), form)
+        entry_errors += cf_errors
+        errors += [e for e in entry_errors if e not in errors]
+        note = note or entry["description"]
     if errors:
-        return render(request, "term_done.html", c, term=term, next_date=next_date, base_mode="done", errors=errors)
+        shown = dict(entry or {}, on=bool(entry))
+        for k in ("meter", "cost"):  # pokazujemy to, co wpisano, nawet gdy to nie liczba
+            shown[k] = form.get("h_" + k) or ""
+        return render(request, "term_done.html", c, term=term, next_date=next_date, base_mode="done", errors=errors,
+                      entry=shown, cvalues=cvals, form=form)
     with db.tx() as conn:
         conn.execute("UPDATE terms SET status='done', done_date=?, done_note=?, done_by=?, updated_at=? WHERE id=?",
                      (done_date, note, c.user["id"], db.now_str(), tid))
@@ -1328,12 +1397,27 @@ async def term_done_post(request: Request, tid: int):
             cols = list(copy)
             new_id = conn.execute(f"INSERT INTO terms({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
                                   list(copy.values())).lastrowid
+            # Odnowione uprawnienie pracownika dostaje nową datę ważności i nowe przypomnienie.
+            conn.execute("UPDATE employee_licenses SET valid_until=?, term_id=?, updated_at=? WHERE term_id=?",
+                         (next_date, new_id, db.now_str(), tid))
+        entry_id = None
+        if entry:
+            entry.update(module=t["module"], object_id=t["object_id"], term_id=tid, created_by=c.user["id"],
+                         created_at=db.now_str(), updated_at=db.now_str())
+            entry_id = conn.execute(f"INSERT INTO service_history({','.join(entry)}) VALUES({','.join('?' * len(entry))})",
+                                    list(entry.values())).lastrowid
+            svc.save_custom_values(conn, hist.section(t["module"]), entry_id, cvals)
     await save_attachments(c, form, t["module"], t["object_id"], tid)
     desc = f"Wykonano: {term['display_title']} – {term['object_name']} ({svc.fmt_date(done_date)})"
     if new_id:
         desc += f"; zaplanowano kolejny na {svc.fmt_date(next_date)}"
     c.audit("done", t["module"], "termin", tid, desc, t, db.one("SELECT * FROM terms WHERE id=?", (tid,)))
-    flash(request, "Oznaczono jako wykonane." + (f" Kolejny termin: {svc.fmt_date(next_date)}." if new_id else ""))
+    if entry_id:
+        saved = hist.with_custom(db.one("SELECT * FROM service_history WHERE id=?", (entry_id,)))
+        c.audit("create", t["module"], "wpis historii", entry_id,
+                f"Dodano do historii serwisowej: {hist.kind_label(t['module'], saved['kind'])} – {term['object_name']}", None, saved)
+        kadry.warn_meter(request, t["module"], saved)
+    flash(request, "Oznaczono jako wykonane." + (" Dodano wpis do historii serwisowej." if entry_id else "") + (f" Kolejny termin: {svc.fmt_date(next_date)}." if new_id else ""))
     return go(f"/terminy/{new_id or tid}")
 
 
@@ -1342,8 +1426,20 @@ async def term_reopen(request: Request, tid: int):
     c = ctx(request)
     t = _term_or_404(c, tid, "edit")
     await form_data(request)
-    db.execute("UPDATE terms SET status='open', done_date=NULL, done_note=NULL, done_by=NULL, updated_at=? WHERE id=?",
-               (db.now_str(), tid))
+    entry = db.one("SELECT * FROM service_history WHERE term_id=?", (tid,))
+    if entry:
+        entry = hist.with_custom(entry)
+    with db.tx() as conn:
+        if entry:  # dokumenty dodane do wpisu wracają do terminu, wpis znika z historii
+            conn.execute("UPDATE attachments SET term_id=?, history_id=NULL WHERE history_id=?", (tid, entry["id"]))
+            conn.execute("DELETE FROM custom_values WHERE module=? AND object_id=?", (hist.section(entry["module"]), entry["id"]))
+            conn.execute("DELETE FROM service_history WHERE id=?", (entry["id"],))
+        conn.execute("UPDATE terms SET status='open', done_date=NULL, done_note=NULL, done_by=NULL, updated_at=? "
+                     "WHERE id=?", (db.now_str(), tid))
+    if entry:
+        c.audit("delete", t["module"], "wpis historii", entry["id"],
+                f"Usunięto wpis z historii serwisowej (cofnięto wykonanie): {hist.kind_label(entry['module'], entry['kind'])}",
+                entry, None)
     e = svc.enrich_terms([t], c.settings)[0]
     c.audit("reopen", t["module"], "termin", tid, f"Cofnięto wykonanie: {e['display_title']} – {e['object_name']}", t,
             db.one("SELECT * FROM terms WHERE id=?", (tid,)))
@@ -1524,12 +1620,13 @@ def export_module(request: Request, module: str, fmt: str):
         raise HTTPException(404)
     emps = {e["id"]: f"{e['first_name']} {e['last_name']}" for e in svc.employees_brief()}
     cfs = svc.custom_fields(module)
-    headers = [f["label"] for f in meta["fields"]] + [cf["name"] for cf in cfs]
+    fields = visible_fields(c, module)
+    headers = [f["label"] for f in fields] + [cf["name"] for cf in cfs]
     rows = []
     for o in svc.all_objects(module):
         cv = svc.custom_values(module, o["id"])
         row = []
-        for f in meta["fields"]:
+        for f in fields:
             v = o.get(f["name"])
             if f["type"] == "employee":
                 v = emps.get(v, "")
@@ -1813,7 +1910,42 @@ def categories_page(request: Request):
     usage = {(r["module"], r["category"]): r["n"] for r in db.query("SELECT module, category, COUNT(*) n FROM terms GROUP BY module, category")}
     for cat in cats:
         cat["used"] = usage.get((cat["module"], cat["name"]), 0)
+    entries = {(r["module"], r["kind"]): r["n"] for r in db.query("SELECT module, kind, COUNT(*) n FROM service_history GROUP BY module, kind")}
+    for k in db.query("SELECT * FROM history_kinds ORDER BY module, sort, name"):
+        cats.append({**k, "module": hist.section(k["module"]), "used": entries.get((k["module"], k["key"]), 0),
+                     "locked": k["key"] in config.HISTORY_KINDS_LOCKED})
     return render(request, "panel/categories.html", c, cats=cats)
+
+
+def _history_kind_save(request, c, form, module):
+    """Dodanie albo usunięcie rodzaju wpisu w historii pojazdów / maszyn."""
+    label = config.HISTORY_SECTIONS[hist.section(module)]["label"]
+    if form.get("action") == "add":
+        name = " ".join((form.get("name") or "").split())[:80]
+        low = name.casefold()
+        # Nazwa wbudowana (np. przywracana „Naprawa”) wraca pod dawnym kluczem, więc obejmuje też stare wpisy.
+        key = next((k for k, l in config.HISTORY_KINDS.items() if low in (k, l.casefold())), name)
+        name = config.HISTORY_KINDS.get(key, name)
+        if not name:
+            flash(request, "Podaj nazwę rodzaju wpisu.", "error")
+        elif any(low in (k.casefold(), n.casefold()) or k == key for k, n in hist.kinds(module).items()):
+            flash(request, "Taki rodzaj już istnieje w tym module.", "error")
+        else:
+            order = list(config.HISTORY_KINDS)
+            # Własne rodzaje przed „Inne”, które zostaje na końcu listy.
+            kid = db.execute("INSERT INTO history_kinds(module,key,name,sort) VALUES(?,?,?,?)",
+                             (module, key, name, order.index(key) if key in order else order.index("inne") - 1))
+            c.audit("create", module, "rodzaj wpisu", kid, f"Dodano rodzaj wpisu ({label}): {name}")
+            flash(request, f"Dodano: {name}.")
+    elif form.get("action") == "delete":
+        before = db.one("SELECT * FROM history_kinds WHERE id=? AND module=?", (int_or_none(form.get("id")), module))
+        if before and before["key"] in config.HISTORY_KINDS_LOCKED:
+            flash(request, f"Rodzaju „{before['name']}” nie można usunąć – program z niego korzysta.", "error")
+        elif before:
+            db.execute("DELETE FROM history_kinds WHERE id=?", (before["id"],))
+            c.audit("delete", module, "rodzaj wpisu", before["id"], f"Usunięto rodzaj wpisu ({label}): {before['name']}", before, None)
+            flash(request, f"Usunięto: {before['name']}. Istniejące wpisy pozostały bez zmian.")
+    return go("/panel/rodzaje")
 
 
 @app.post("/panel/rodzaje")
@@ -1822,6 +1954,8 @@ async def categories_save(request: Request):
     c.require_owner()
     form = await form_data(request)
     action = form.get("action")
+    if form.get("module") in config.HISTORY_SECTIONS:
+        return _history_kind_save(request, c, form, config.HISTORY_SECTIONS[form.get("module")]["module"])
     if action == "add":
         module = form.get("module")
         module_or_404(module)
@@ -1859,6 +1993,11 @@ async def categories_save(request: Request):
 
 # ---------- Własne pola ----------
 
+def _field_module(module):
+    """Moduł do dziennika zdarzeń: pola historii należą do pojazdów albo maszyn."""
+    return config.HISTORY_SECTIONS.get(module, {}).get("module", module)
+
+
 @app.get("/panel/pola", response_class=HTMLResponse)
 def fields_page(request: Request):
     c = ctx(request)
@@ -1875,7 +2014,7 @@ async def fields_save(request: Request):
     action = form.get("action")
     if action == "add":
         module = form.get("module")
-        if module not in config.OBJECT_MODULES:
+        if module not in config.OBJECT_MODULES and module not in config.HISTORY_SECTIONS:
             raise HTTPException(400)
         name = (form.get("name") or "").strip()
         ftype = form.get("field_type") if form.get("field_type") in ("text", "number", "date") else "text"
@@ -1886,14 +2025,14 @@ async def fields_save(request: Request):
         else:
             fid = db.execute("INSERT INTO custom_fields(module,name,field_type,required) VALUES(?,?,?,?)",
                              (module, name, ftype, 1 if form.get("required") else 0))
-            c.audit("create", module, "własne pole", fid, f"Dodano własne pole: {name}")
+            c.audit("create", _field_module(module), "własne pole", fid, f"Dodano własne pole: {name}")
             flash(request, f"Dodano pole „{name}”.")
     elif action == "toggle":
         fid = int_or_none(form.get("id"))
         f = db.one("SELECT * FROM custom_fields WHERE id=?", (fid,))
         if f:
             db.execute("UPDATE custom_fields SET required=? WHERE id=?", (0 if f["required"] else 1, fid))
-            c.audit("update", f["module"], "własne pole", fid, f"Zmieniono wymagalność pola: {f['name']}")
+            c.audit("update", _field_module(f["module"]), "własne pole", fid, f"Zmieniono wymagalność pola: {f['name']}")
     elif action == "delete":
         fid = int_or_none(form.get("id"))
         f = db.one("SELECT * FROM custom_fields WHERE id=?", (fid,))
@@ -1901,7 +2040,7 @@ async def fields_save(request: Request):
             with db.tx() as conn:
                 conn.execute("DELETE FROM custom_values WHERE field_id=?", (fid,))
                 conn.execute("DELETE FROM custom_fields WHERE id=?", (fid,))
-            c.audit("delete", f["module"], "własne pole", fid, f"Usunięto własne pole: {f['name']} (wraz z wartościami)", f, None)
+            c.audit("delete", _field_module(f["module"]), "własne pole", fid, f"Usunięto własne pole: {f['name']} (wraz z wartościami)", f, None)
             flash(request, f"Usunięto pole „{f['name']}”.")
     return go("/panel/pola")
 
@@ -1938,7 +2077,8 @@ async def settings_save(request: Request):
     if errors:
         c.settings.update({"company_name": name, "remind_days": form.get("remind_days"), "urgent_days": form.get("urgent_days"), **tpl})
         return render(request, "panel/settings.html", c, errors=errors)
-    for k, v in {"company_name": name, "remind_days": str(remind), "urgent_days": str(urgent), **tpl}.items():
+    for k, v in {"company_name": name, "remind_days": str(remind), "urgent_days": str(urgent),
+                 "leave_carry_first": "1" if form.get("leave_carry_first") else "0", **tpl}.items():
         db.set_setting(k, v)
     c.audit("settings", None, "ustawienia", None, "Zmieniono ustawienia programu", before, db.get_settings())
     flash(request, "Zapisano ustawienia.")
@@ -2025,6 +2165,61 @@ def _audit_query(od="", do="", uzytkownik="", akcja="", modul="", q=""):
     return sql + " ORDER BY id DESC", params
 
 
+CHANGE_ACTIONS = ("update", "done", "reopen", "settings")
+
+
+def _with_changes(rows):
+    for r in rows:
+        r["changes"] = security.diff(r["before_json"], r["after_json"]) if r["action"] in CHANGE_ACTIONS else []
+        r["snapshot"] = json.loads(r["after_json"] or r["before_json"] or "null") if r["action"] in ("create", "delete", "notify") else None
+    return rows
+
+
+CHANGE_LABELS = {
+    "title": "Opis", "category": "Rodzaj", "due_date": "Termin", "status": "Stan", "done_date": "Data wykonania",
+    "done_note": "Notatka", "remind_days": "Przypomnienie (dni)", "responsible_employee_id": "Osoba odpowiedzialna",
+    "interval_value": "Powtarzanie", "interval_unit": "Jednostka powtarzania", "counterparty": "Kontrahent", "amount": "Kwota",
+    "document_number": "Nr dokumentu", "notes": "Uwagi", "name": "Nazwa", "number": "Numer", "issued_on": "Data wydania",
+    "returned_on": "Data zwrotu", "categories": "Kategorie", "valid_until": "Ważne do", "done_on": "Data wykonania",
+    "kind": "Rodzaj", "meter": "Licznik", "description": "Opis", "contractor": "Wykonawca", "cost": "Koszt",
+    "invoice": "Nr faktury", "result": "Wynik", "photo": "Zdjęcie", "employee_id": "Pracownik",
+}
+CHANGE_SKIP = {"id", "term_id", "done_by", "created_by", "previous_id", "created_at", "updated_at", "object_id", "module"}
+
+
+def _change_value(key, value, names, module):
+    """Czytelna wartość w historii zmian karty."""
+    if value in (None, ""):
+        return value
+    if key in ("supervisor_id", "responsible_employee_id", "employee_id"):
+        return names.get(value, "usunięty pracownik")
+    if key == "status":
+        return {"open": "otwarty", "done": "wykonany"}.get(value, value)
+    if key == "notify_channel":
+        return config.USER_CHANNELS.get(value, value)
+    if key == "kind":
+        return hist.kind_label(module, value)
+    if key == "result":
+        return config.HISTORY_RESULTS.get(value, value)
+    if key == "interval_unit":
+        return config.INTERVAL_UNITS.get(value, value)
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return svc.fmt_date(value)
+    return value
+
+
+def object_changes(module, oid, limit, offset=0):
+    """Historia zmian karty (pracownik, pojazd, maszyna) z dziennika zdarzeń."""
+    rows = _with_changes(db.query("SELECT * FROM audit_log WHERE module=? AND object_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
+                                  (module, oid, limit, offset)))
+    labels = {**CHANGE_LABELS, **{f["name"]: f["label"] for f in config.MODULES[module]["fields"]}}
+    names = {e["id"]: f"{e['first_name']} {e['last_name']}" for e in svc.employees_brief()}
+    for r in rows:
+        r["changes"] = [(labels.get(k, k), _change_value(k, b, names, module), _change_value(k, a, names, module))
+                        for k, b, a in r["changes"] if k not in CHANGE_SKIP]
+    return rows
+
+
 @app.get("/panel/dziennik", response_class=HTMLResponse)
 def audit_page(request: Request, od: str = "", do: str = "", uzytkownik: str = "", akcja: str = "",
                modul: str = "", q: str = "", strona: int = 1):
@@ -2034,10 +2229,7 @@ def audit_page(request: Request, od: str = "", do: str = "", uzytkownik: str = "
     per = 50
     strona = max(1, strona)
     total = db.one(f"SELECT COUNT(*) n FROM ({sql})", params)["n"]
-    rows = db.query(sql + f" LIMIT {per} OFFSET {(strona - 1) * per}", params)
-    for r in rows:
-        r["changes"] = security.diff(r["before_json"], r["after_json"]) if r["action"] in ("update", "done", "reopen", "settings") else []
-        r["snapshot"] = json.loads(r["after_json"] or r["before_json"] or "null") if r["action"] in ("create", "delete", "notify") else None
+    rows = _with_changes(db.query(sql + f" LIMIT {per} OFFSET {(strona - 1) * per}", params))
     users = [r["username"] for r in db.query("SELECT DISTINCT username FROM audit_log WHERE username IS NOT NULL ORDER BY username")]
     filters = dict(od=od, do=do, uzytkownik=uzytkownik, akcja=akcja, modul=modul, q=q)
     qs = "&".join(f"{k}={quote(str(v))}" for k, v in filters.items() if v)
@@ -2069,3 +2261,5 @@ def audit_export(request: Request, fmt: str, od: str = "", do: str = "", uzytkow
 
 # Dodatkowe strony: pomoc, o programie, powiadomienia, dostęp zdalny, 2FA, import, kalendarz.
 from . import extra  # noqa: E402,F401
+# Urlopy, wydany sprzęt i uprawnienia pracowników, historia serwisowa, historia zmian.
+from . import kadry  # noqa: E402

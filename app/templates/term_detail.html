@@ -20,11 +20,11 @@
     {% if term.status == "open" and P.notify %}<button class="btn btn-sms" type="button" data-notify="{{ term.id }}">{{ icon("sms") }}Powiadom</button>{% endif %}
     {% if term.status == "open" and P.edit %}<a class="btn btn-primary" href="{{ here }}/wykonane">{{ icon("check") }}Wykonane</a>{% endif %}
     {% if term.status == "done" and P.edit %}
-    <form method="post" action="{{ here }}/przywroc" data-confirm="Cofnąć oznaczenie „wykonane”? Termin znów będzie otwarty." data-confirm-title="Cofnij wykonanie" data-confirm-ok="Cofnij">
+    <form method="post" action="{{ here }}/przywroc" data-confirm="Cofnąć oznaczenie „wykonane”? Termin znów będzie otwarty.{% if entry %} Wpis w historii serwisowej zostanie usunięty, a jego pliki wrócą do terminu.{% endif %}" data-confirm-title="Cofnij wykonanie" data-confirm-ok="Cofnij">
       <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon("undo") }}Cofnij wykonanie</button></form>
     {% endif %}
     {% if P.edit %}<a class="btn" href="{{ here }}/edycja">{{ icon("edit") }}Edytuj</a>{% endif %}
-    {% if P.delete %}{{ confirm_delete(here ~ "/usun", "Usuń termin", "Usunąć termin „" ~ term.display_title ~ "” (" ~ (term.due_date|d) ~ ")? Tej operacji nie można cofnąć.") }}{% endif %}
+    {% if P.delete %}{{ confirm_delete(here ~ "/usun", "Usuń termin", "Usunąć termin „" ~ term.display_title ~ "” (" ~ (term.due_date|d) ~ ")? " ~ ("Wpis w historii serwisowej i dokumenty zostaną w karcie. " if entry else "") ~ "Tej operacji nie można cofnąć.") }}{% endif %}
   </div>
 </div>
 
@@ -44,7 +44,7 @@
       {% if term.notes %}<hr class="divider"><p style="white-space:pre-line">{{ term.notes }}</p>{% endif %}
       {% if term.status == "done" %}
       <hr class="divider">
-      <p class="small">{{ icon("check") }} Wykonano <strong>{{ term.done_date|d }}</strong>{% if doer %} · oznaczył(a): {{ doer.full_name or doer.username }}{% endif %}</p>
+      <p class="small">{{ icon("check") }} Wykonano <strong>{{ term.done_date|d }}</strong>{% if doer %} · oznaczył(a): {{ doer.full_name or doer.username }}{% endif %}{% if entry %} · <a href="{{ obj_url }}#historia">wpis w historii serwisowej</a>{% endif %}</p>
       {% if term.done_note %}<p class="small muted mt-2" style="white-space:pre-line">{{ term.done_note }}</p>{% endif %}
       {% endif %}
       <p class="xs muted mt-4">Dodano {{ term.created_at[:10]|d }}{% if creator %} przez {{ creator.full_name or creator.username }}{% endif %}{% if term.previous_id %} · <a href="/terminy/{{ term.previous_id }}">poprzedni termin w cyklu</a>{% endif %}</p>

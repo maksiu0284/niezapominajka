@@ -10,6 +10,9 @@
   <ol>
     <li><a href="#start">Pierwsze kroki</a></li>
     <li><a href="#terminy">Terminy i terminy cykliczne</a></li>
+    <li><a href="#urlopy">Urlopy i nieobecności</a></li>
+    <li><a href="#karta">Karta pracownika</a></li>
+    <li><a href="#serwis">Historia serwisowa pojazdów i maszyn</a></li>
     <li><a href="#powiadom">Powiadamianie ręczne (SMS, e-mail)</a></li>
     <li><a href="#auto">Powiadomienia automatyczne</a></li>
     <li><a href="#telefon">Telefon i dostęp zdalny</a></li>
@@ -37,6 +40,42 @@
   <p class="small">Pulpit pokazuje terminy <span class="status s-overdue">po terminie</span>, <span class="status s-urgent">pilne</span> i <span class="status s-soon">wkrótce</span>. Okres „pilne” i „wkrótce” ustawia właściciel; pojedynczy termin może mieć własny okres przypomnienia.</p>
   <p class="small">Termin cykliczny (np. przegląd co 12 miesięcy) po naciśnięciu <strong>Wykonane</strong> zapisuje datę wykonania i od razu planuje kolejny termin. Można przy tym dodać notatkę i pliki (np. skan zaświadczenia).</p>
   <p class="small">Każdy termin może mieć <strong>osobę odpowiedzialną</strong> – to ją program powiadamia.</p>
+</section>
+
+<section class="card card-pad stack" id="urlopy">
+  <h2>{{ icon("sun") }} Urlopy i nieobecności</h2>
+  <ul class="small">
+    <li>W <strong>Urlopy → Limity urlopów</strong> wpisz każdemu pracownikowi liczbę dni na dany rok i ile z nich może wziąć na żądanie. Urlop na żądanie zmniejsza też pulę ogólną.</li>
+    <li>Przy pierwszym roku wpisz w kolumnie „Zaległy” dni przeniesione z poprzedniego roku. W kolejnych latach program przeniesie niewykorzystane dni sam; wpisana ręcznie liczba ma pierwszeństwo.</li>
+    <li>Kliknij dzień w kalendarzu albo <strong>Dodaj urlop</strong> i zaznacz każdy dzień, który ma się liczyć. Święta i weekendy są tylko informacją – program niczego nie pomija ani nie dolicza sam.</li>
+    <li>Dni do dziś są <strong>wykorzystane</strong>, późniejsze <strong>zaplanowane</strong>. Zaplanowane od razu zmniejszają liczbę pozostałych dni. Przekroczenie limitu daje ostrzeżenie, ale nie blokuje zapisu.</li>
+    <li>Urlop bezpłatny, okolicznościowy, opieka, inne nieobecności i zwolnienie lekarskie nie zmniejszają limitu.</li>
+    <li>Przypomnienie o urlopie to zwykły termin w karcie pracownika. Wysyła je program według ustawień powiadomień.</li>
+    <li>Wpisy i limity zmienia właściciel albo osoba z prawem edycji pracowników. Pracownik z powiązanym kontem widzi tylko swoje urlopy. Zwolnienia lekarskie widzą osoby z prawem edycji i sam pracownik.</li>
+    <li>Przy wielu pracownikach użyj pola <strong>Szukaj pracownika</strong> albo zaznacz <strong>Tylko nieobecni w tym miesiącu</strong>. Na komputerze listę przewiniesz wewnątrz ramki, a dni i nazwiska zostaną widoczne.</li>
+  </ul>
+</section>
+
+<section class="card card-pad stack" id="karta">
+  <h2>{{ icon("users") }} Karta pracownika</h2>
+  <ul class="small">
+    <li><strong>Wydany sprzęt</strong> – co, kiedy wydano i zwrócono. Przycisk „Zwrócono” wpisuje dzisiejszą datę.</li>
+    <li><strong>Uprawnienia</strong> – numer dokumentu, kategorie i data ważności. Program może od razu założyć przypomnienie; po oznaczeniu go jako wykonane z nową datą zmieni też datę ważności.</li>
+    <li><strong>Notatki poufne</strong> i <strong>Historia zmian</strong> są widoczne tylko dla osób z prawem edycji pracowników.</li>
+    <li>Plikom możesz nadać kategorię: umowy, badania, certyfikaty, inne.</li>
+  </ul>
+</section>
+
+<section class="card card-pad stack" id="serwis">
+  <h2>{{ icon("wrench") }} Historia serwisowa pojazdów i maszyn</h2>
+  <ul class="small">
+    <li>Oznaczając termin jako <strong>Wykonane</strong>, uzupełnij część „Wpis do historii serwisowej”. Przy ubezpieczeniach i ratach leasingu jest domyślnie wyłączona.</li>
+    <li>Naprawę bez terminu dodasz przyciskiem <strong>Dodaj wpis</strong> w karcie pojazdu lub maszyny.</li>
+    <li>Cofnięcie oznaczenia „wykonane” usuwa wpis z historii. Usunięcie samego terminu zostawia wpis w karcie.</li>
+    <li>Koszty wpisów widzą tylko osoby z prawem edycji. Uwaga: dołączone faktury oraz kwota wpisana w samym terminie są widoczne dla każdego, kto ma podgląd modułu.</li>
+    <li>Historię można wydrukować i pobrać do Excela, także bez kosztów – np. dla kupującego pojazd.</li>
+    <li>Właściciel dodaje własne rodzaje wpisów w <strong>Panel → Rodzaje spraw</strong> i dodatkowe pola w <strong>Panel → Własne pola</strong>, osobno dla pojazdów i maszyn. Usunięcie rodzaju nie zmienia starszych wpisów. Usunięcie pola usuwa też wpisane w nim wartości.</li>
+  </ul>
 </section>
 
 <section class="card card-pad stack" id="powiadom">

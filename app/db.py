@@ -215,6 +215,92 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+-- Urlopy (od 1.1.0). Limit roczny pracownika; carry_over puste = zaległe dni liczone automatycznie.
+CREATE TABLE IF NOT EXISTS leave_limits (
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    year INTEGER NOT NULL,
+    days INTEGER NOT NULL DEFAULT 0,
+    on_demand INTEGER NOT NULL DEFAULT 4,
+    carry_over INTEGER,
+    PRIMARY KEY(employee_id, year)
+);
+CREATE TABLE IF NOT EXISTS leaves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    note TEXT,
+    term_id INTEGER REFERENCES terms(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_leaves_emp ON leaves(employee_id);
+-- Tylko dni zaznaczone w kalendarzu; pracownik ma w danym dniu najwyżej jeden wpis.
+CREATE TABLE IF NOT EXISTS leave_days (
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    day DATE NOT NULL,
+    leave_id INTEGER NOT NULL REFERENCES leaves(id) ON DELETE CASCADE,
+    PRIMARY KEY(employee_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_leave_days_day ON leave_days(day);
+CREATE INDEX IF NOT EXISTS idx_leave_days_leave ON leave_days(leave_id);
+
+-- Wydany sprzęt oraz uprawnienia pracownika (od 1.1.0).
+CREATE TABLE IF NOT EXISTS employee_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    number TEXT,
+    issued_on DATE,
+    returned_on DATE,
+    notes TEXT,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_items_emp ON employee_items(employee_id);
+CREATE TABLE IF NOT EXISTS employee_licenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    number TEXT,
+    categories TEXT,
+    valid_until DATE,
+    notes TEXT,
+    term_id INTEGER REFERENCES terms(id) ON DELETE SET NULL,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_licenses_emp ON employee_licenses(employee_id);
+
+-- Historia serwisowa pojazdów i maszyn (od 1.1.0).
+CREATE TABLE IF NOT EXISTS service_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module TEXT NOT NULL,
+    object_id INTEGER NOT NULL,
+    term_id INTEGER UNIQUE REFERENCES terms(id) ON DELETE SET NULL,
+    done_on DATE NOT NULL,
+    kind TEXT NOT NULL,
+    meter INTEGER,
+    description TEXT,
+    contractor TEXT,
+    cost REAL,
+    invoice TEXT,
+    result TEXT,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_history_obj ON service_history(module, object_id, done_on);
+-- Rodzaje wpisów w historii, osobno dla pojazdów i maszyn (od 1.1.1). Wpis przechowuje „key”.
+CREATE TABLE IF NOT EXISTS history_kinds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module TEXT NOT NULL,
+    key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sort INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(module, key)
+);
+
 -- Nieudane logowania wg adresu IP (od 1.0.2) – zamiast blokowania kont.
 CREATE TABLE IF NOT EXISTS login_throttle (
     ip TEXT PRIMARY KEY,
@@ -279,14 +365,92 @@ def _restrict_data_dir():
         pass
 
 
+# Numer wersji schematu bazy (PRAGMA user_version). Podnosimy przy każdej zmianie danych.
+SCHEMA_VERSION = 111
+
+NEW_COLUMNS = {
+    "employees": [
+        ("department", "TEXT"), ("supervisor_id", "INTEGER REFERENCES employees(id) ON DELETE SET NULL"),
+        ("emergency_name", "TEXT"), ("emergency_relation", "TEXT"), ("emergency_phone", "TEXT"),
+        ("private_notes", "TEXT"),
+    ],
+    "attachments": [("category", "TEXT"), ("history_id", "INTEGER REFERENCES service_history(id) ON DELETE CASCADE")],
+    "audit_log": [("object_id", "INTEGER")],
+}
+
+
+def _needs_upgrade():
+    """Istniejąca baza ze starszej wersji programu (nowa, pusta baza nie wymaga kopii)."""
+    if not config.DB_PATH.exists():
+        return False
+    with tx() as c:
+        has_tables = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
+        return bool(has_tables) and c.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION
+
+
+def _upgrade_110(c):
+    """Dane z 1.0.x: historia zmian w kartach i historia serwisowa z wykonanych terminów."""
+    # Dziennik: do którego pracownika / pojazdu / maszyny należy wpis.
+    c.execute("UPDATE audit_log SET object_id=record_id WHERE object_id IS NULL "
+              "AND record_type IN ('pracownik','pojazd','maszyna')")
+    c.execute("""UPDATE audit_log SET object_id=COALESCE(
+                     CASE WHEN json_valid(after_json) THEN json_extract(after_json,'$.object_id') END,
+                     CASE WHEN json_valid(before_json) THEN json_extract(before_json,'$.object_id') END,
+                     (SELECT t.object_id FROM terms t WHERE t.id=audit_log.record_id))
+                 WHERE object_id IS NULL AND record_type='termin'""")
+    c.execute("""UPDATE audit_log SET object_id=(SELECT a.object_id FROM attachments a WHERE a.id=audit_log.record_id)
+                 WHERE object_id IS NULL AND record_type='załącznik'""")
+    from . import history
+    kinds = {m: {r["key"] for r in c.execute("SELECT key FROM history_kinds WHERE module=?", (m,))}
+             for m in config.HISTORY_MODULES}
+    rows = c.execute("SELECT * FROM terms WHERE status='done' AND done_date IS NOT NULL AND object_id IS NOT NULL "
+                     "AND module IN ('vehicles','machines') AND id NOT IN "
+                     "(SELECT term_id FROM service_history WHERE term_id IS NOT NULL)").fetchall()
+    for t in rows:
+        kind, wanted = history.suggest(t["category"], kinds[t["module"]])
+        if not wanted:
+            continue
+        desc = " – ".join(x for x in (t["title"] or (t["category"] if kind == "inne" else ""), t["done_note"]) if x)
+        c.execute("""INSERT INTO service_history(module,object_id,term_id,done_on,kind,description,contractor,cost,
+                         invoice,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (t["module"], t["object_id"], t["id"], t["done_date"], kind, desc or None, t["counterparty"],
+                   t["amount"], t["document_number"], t["done_by"], now_str(), now_str()))
+
+
+def _upgrade_111(c):
+    """Rodzaje wpisów historii na start; „Opony” tylko w pojazdach."""
+    for module in config.HISTORY_MODULES:
+        for i, (key, name) in enumerate(config.HISTORY_KINDS.items()):
+            if key != "opony" or module == "vehicles":
+                c.execute("INSERT OR IGNORE INTO history_kinds(module,key,name,sort) VALUES(?,?,?,?)", (module, key, name, i))
+
+
 def init():
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     _restrict_data_dir()
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     config.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     config.TMP_DIR.mkdir(parents=True, exist_ok=True)
+    if _needs_upgrade():
+        # Najpierw kopia. Gdy się nie uda (np. brak miejsca), program nie zmienia bazy i zgłasza błąd.
+        from . import services
+        path = services.create_backup(f"przed-{config.APP_VERSION}")
+        print("Kopia zapasowa przed aktualizacją bazy:", path)
     with tx() as c:
         c.executescript(SCHEMA)
+        for table, cols in NEW_COLUMNS.items():
+            have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+            for name, decl in cols:
+                if name not in have:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_audit_obj ON audit_log(module, object_id)")
+        version = c.execute("PRAGMA user_version").fetchone()[0]
+        if version < SCHEMA_VERSION:
+            if version < 111:
+                _upgrade_111(c)
+            if version < 110:  # po rodzajach, bo historia z terminów z nich korzysta
+                _upgrade_110(c)
+            c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         for k, v in config.DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
         if not c.execute("SELECT 1 FROM categories LIMIT 1").fetchone():

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, balance_facts with context %}
+{% block title %}{{ "Urlopy" if perms.employees.view else "Moje urlopy" }}{% endblock %}
+{% block content %}
+{% set back = ("/urlopy?m=" ~ month)|urlencode %}
+<div class="page-head m-employees">
+  <div class="row"><span class="micon">{{ icon("sun") }}</span><div><h1>{{ "Urlopy" if perms.employees.view else "Moje urlopy" }}</h1><p class="sub">Stan na {{ year }} rok i kalendarz nieobecności</p></div></div>
+  <div class="page-actions">
+    <a class="btn" href="/eksport/urlopy.xlsx?rok={{ year }}">{{ icon("download") }}Excel</a>
+    <a class="btn" href="/eksport/urlopy.ics?rok={{ year }}">{{ icon("calendar") }}Kalendarz .ics</a>
+    {% if can_edit %}<a class="btn" href="/urlopy/limity?rok={{ year }}">{{ icon("sliders") }}Limity urlopów</a>
+    <a class="btn btn-primary" href="/urlopy/nowy?wroc={{ back }}">{{ icon("plus") }}Dodaj urlop</a>{% endif %}
+  </div>
+</div>
+
+{% if rows %}
+<div class="month-nav" data-month-nav>
+  <a class="btn btn-icon" href="/urlopy?m={{ prev }}" aria-label="Poprzedni miesiąc">{{ icon("back") }}</a>
+  <h2>{{ month_label|capitalize }}</h2>
+  <a class="btn btn-icon flip" href="/urlopy?m={{ next }}" aria-label="Następny miesiąc">{{ icon("back") }}</a>
+  {% if month != today[:7] %}<a class="btn btn-ghost btn-sm" href="/urlopy">Dzisiaj</a>{% endif %}
+</div>
+{% if rows|length > 1 %}
+<div class="toolbar no-print" data-leave-filter hidden>
+  <label class="search"><span class="sr-only">Szukaj pracownika</span>{{ icon("search") }}<input type="search" id="leave-q" placeholder="Szukaj pracownika" autocomplete="off"></label>
+  <label class="check"><input type="checkbox" id="leave-off"> Tylko nieobecni w tym miesiącu</label>
+  <span class="small muted" id="leave-n" role="status"></span>
+</div>
+{% endif %}
+<div class="card leave-wrap scroll-y" data-leave-grid>
+  <table class="leave-grid">
+    <thead><tr><th class="lg-who" scope="col">Pracownik</th>
+      {% for d in days %}<th scope="col" class="{{ 'we' if d.weekend }} {{ 'hol' if d.holiday }} {{ 'now' if d.today }}" {% if d.holiday %}title="{{ d.holiday }}"{% endif %}><span>{{ d.wd }}</span>{{ d.n }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for r in rows %}
+      <tr data-emp="{{ r.last_name }} {{ r.first_name }} {{ r.last_name }}" {{ "data-off" if r.cells }}><th class="lg-who" scope="row">{% if perms.employees.view %}<a href="/m/employees/{{ r.id }}">{{ r.last_name }} {{ r.first_name }}</a>{% else %}{{ r.last_name }} {{ r.first_name }}{% endif %}</th>
+        {% for d in days %}{% set e = r.cells.get(d.iso) %}
+        <td class="{{ 'we' if d.weekend }} {{ 'hol' if d.holiday }} {{ 'now' if d.today }}">
+          {%- if e %}{% set tip = r.first_name ~ " " ~ r.last_name ~ ", " ~ (d.iso|d) ~ ": " ~ e.label %}
+          {%- if can_edit %}<a class="lk lk-{{ e.kind }} {{ 'plan' if d.iso > today }}" href="/urlopy/{{ e.id }}/edycja?wroc={{ back }}" title="{{ tip }}" aria-label="{{ tip }}">{{ e.meta.code }}</a>
+          {%- else %}<span class="lk lk-{{ e.kind }} {{ 'plan' if d.iso > today }}" title="{{ tip }}">{{ e.meta.code }}</span>{% endif %}
+          {%- elif can_edit %}<a class="cell" tabindex="-1" href="/urlopy/nowy?pracownik={{ r.id }}&dzien={{ d.iso }}&wroc={{ back }}" aria-label="Dodaj urlop: {{ r.first_name }} {{ r.last_name }}, {{ d.iso|d }}"></a>{% endif -%}
+        </td>{% endfor %}</tr>
+    {% endfor %}</tbody>
+  </table>
+</div>
+<p class="card card-pad small muted" id="leave-none" hidden>Brak pracowników pasujących do filtra.</p>
+<div class="legend">
+  {% for k, x in LEAVE_KINDS.items() if not x.restricted or can_edit or user.employee_id %}<span><i class="lk lk-{{ k }}">{{ x.code }}</i>{{ x.label }}</span>{% endfor %}
+  <span><i class="lk lk-wypoczynkowy plan">W</i>zaplanowany</span>
+</div>
+{% if holidays %}<p class="small mt-2"><strong>Święta:</strong> {% for d in holidays %}{{ d.iso|d }} – {{ d.holiday }}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+{% if can_edit %}<p class="small muted mt-2 no-print">Kliknij pusty dzień, aby dodać urlop, albo zaznaczony, aby go zmienić.</p>{% endif %}
+
+<section class="section">
+  <div class="section-head"><h2>Stan urlopów {{ year }}</h2></div>
+  {% if perms.employees.view %}
+  <div class="card table-wrap scroll-y" data-leave-table><table class="table resp num">
+    <thead><tr><th>Pracownik</th><th>Limit</th><th>Zaległy</th><th>Wykorzystano</th><th>Zaplanowano</th><th>Pozostało</th><th>Na żądanie</th></tr></thead>
+    <tbody>{% for r in rows %}{% set b = r.balance %}
+      <tr data-emp="{{ r.last_name }} {{ r.first_name }} {{ r.last_name }}" {{ "data-off" if r.cells }}><td><a href="/m/employees/{{ r.id }}#urlopy">{{ r.last_name }} {{ r.first_name }}</a></td>
+        {% if b.is_set or b.total %}<td data-l="Limit">{{ b.days }}</td><td data-l="Zaległy">{{ b.carry }}</td>
+        {% else %}<td data-l="Limit" colspan="2" class="muted">nie ustawiono</td>{% endif %}
+        <td data-l="Wykorzystano">{{ b.used }}</td><td data-l="Zaplanowano">{{ b.planned }}</td>
+        <td data-l="Pozostało"><strong {% if b.left < 0 %}class="neg"{% endif %}>{{ b.left if b.is_set or b.total or b.left else "—" }}</strong>{% if b.carry_left %} <span class="xs muted">(zaległe: {{ b.carry_left }})</span>{% endif %}</td>
+        <td data-l="Na żądanie">{% if b.is_set %}użyto {{ b.on_demand_used }} z {{ b.on_demand }}{% else %}—{% endif %}</td></tr>
+    {% endfor %}</tbody></table></div>
+  {% else %}<div class="card card-pad">{{ balance_facts(rows[0].balance) }}</div>{% endif %}
+</section>
+{% else %}
+<div class="card empty">{{ icon("sun") }}<h3>Brak pracowników</h3><p>Najpierw dodaj pracowników, potem ustaw im limity urlopów.</p></div>
+{% endif %}
+{% endblock %}

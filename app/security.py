@@ -200,11 +200,18 @@ def _clean(d):
 
 
 def audit(user, action, module=None, record_type=None, record_id=None,
-          description="", before=None, after=None, ip=None):
+          description="", before=None, after=None, ip=None, object_id=None):
+    if object_id is None:
+        if record_type in ("pracownik", "pojazd", "maszyna"):
+            object_id = record_id
+        else:
+            for d in (after, before):
+                if d is not None and object_id is None:
+                    object_id = dict(d).get("object_id") or dict(d).get("employee_id")
     db.execute(
         """INSERT INTO audit_log(ts,user_id,username,action,module,record_type,record_id,
-                                 description,before_json,after_json,ip)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                 description,before_json,after_json,ip,object_id)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             db.now_str(),
             user["id"] if user else None,
@@ -212,7 +219,7 @@ def audit(user, action, module=None, record_type=None, record_id=None,
             action, module, record_type, record_id, description,
             json.dumps(_clean(before), ensure_ascii=False, default=str) if before is not None else None,
             json.dumps(_clean(after), ensure_ascii=False, default=str) if after is not None else None,
-            ip,
+            ip, object_id if module else None,
         ),
     )
 

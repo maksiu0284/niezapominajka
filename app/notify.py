@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
-from . import config, db, security, services as svc
+from . import config, db, leave, security, services as svc
 
 _lock = threading.Lock()
 
@@ -235,6 +235,7 @@ def run_daily(trigger="auto", user=None):
 
 
 def _run(trigger, user):
+    leave.close_past_terms()
     s = db.get_settings()
     stats = {"sent": 0, "errors": 0}
     has_mail, has_sms = email_configured(s), sms_configured(s)

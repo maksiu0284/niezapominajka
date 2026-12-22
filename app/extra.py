@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from starlette.datastructures import UploadFile
 
-from . import config, db, importer, notify, security, services as svc, sessions, totp
+from . import config, db, importer, leave, notify, security, services as svc, sessions, totp
 from .main import _filtered_terms, app, ctx, templates, flash, form_data, go, int_or_none, load_user, owner_exists, render
 
 
@@ -154,6 +154,12 @@ def _calendar_terms(user):
     return svc.enrich_terms(db.query(f"SELECT * FROM terms WHERE status='open' AND {where} ORDER BY due_date", params), s), s
 
 
+def _without_leave_terms(terms):
+    """Urlop trafia do kalendarza jako okres, więc jego przypomnienia już nie powtarzamy."""
+    linked = {r["term_id"] for r in db.query("SELECT term_id FROM leaves WHERE term_id IS NOT NULL")}
+    return [t for t in terms if t["id"] not in linked]
+
+
 @app.get("/kalendarz/{token}.ics")
 def calendar_feed(token: str):
     if len(token) < 20:
@@ -162,7 +168,8 @@ def calendar_feed(token: str):
     if not user:
         raise HTTPException(404)
     terms, s = _calendar_terms(user)
-    return Response(svc.terms_to_ics(terms, s, notify.base_url(s)), media_type="text/calendar; charset=utf-8",
+    leaves = leave.ics_events(user, security.load_permissions(user))
+    return Response(svc.terms_to_ics(_without_leave_terms(terms), s, notify.base_url(s), leaves), media_type="text/calendar; charset=utf-8",
                     headers={"Cache-Control": "no-cache"})
 
 

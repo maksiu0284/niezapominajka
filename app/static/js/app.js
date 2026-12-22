@@ -166,6 +166,178 @@
     });
   }
 
+  /* ---------- Listy, które od razu zapisują / filtrują, i sekcje pokazywane po zaznaczeniu ---------- */
+  $$("select[data-autosubmit]").forEach(sel => sel.addEventListener("change", () => sel.form.submit()));
+  $$("[data-toggle-box]").forEach(cb => {
+    const on = document.getElementById(cb.dataset.toggleBox);
+    const off = cb.dataset.toggleOff && document.getElementById(cb.dataset.toggleOff);
+    const upd = () => { on.hidden = !cb.checked; $$("[data-req]", on).forEach(i => (i.required = cb.checked)); if (off) off.hidden = cb.checked; };
+    cb.addEventListener("change", upd); upd();
+  });
+
+  /* ---------- Rodzaje spraw: wpisy historii nie mają cyklu ---------- */
+  const cycleModule = $("[data-cycle-module]");
+  if (cycleModule) {
+    const upd = () => { $("[data-cycle]").hidden = cycleModule.value.startsWith("history_"); };
+    cycleModule.addEventListener("change", upd); upd();
+  }
+
+  /* ---------- Długie listy w kartach: przewijanie na komputerze, „Pokaż wszystkie” na telefonie ---------- */
+  const phone = window.matchMedia("(max-width: 700px)");
+  const folds = $$("[data-fold]").map(box => ({ box, items: box.dataset.foldItems ? $$(box.dataset.foldItems, box) : Array.from(box.children), open: false }));
+  function fold(f) {
+    const { box, items } = f;
+    box.classList.remove("folded"); box.style.maxHeight = "";
+    ["tabindex", "role", "aria-label"].forEach(a => box.removeAttribute(a));
+    $$(".fold-more", box).forEach(x => x.classList.remove("fold-more"));
+    if (f.btn) f.btn.hidden = true;
+    if (items.length <= 6) return;
+    if (phone.matches) {
+      if (f.open) return;
+      items.slice(5).forEach(x => x.classList.add("fold-more"));
+      $$(".group-label", box).forEach(h => { if (!h.nextElementSibling.querySelector(".file:not(.fold-more)")) h.classList.add("fold-more"); });
+      if (!f.btn) {
+        f.btn = document.createElement("button");
+        f.btn.type = "button"; f.btn.className = "btn btn-sm fold-btn no-print"; f.btn.textContent = "Pokaż wszystkie (" + items.length + ")";
+        f.btn.addEventListener("click", () => { f.open = true; fold(f); const a = $("a, button, select", items[5]); a && a.focus({ preventScroll: true }); });
+        box.after(f.btn);
+      }
+      f.btn.hidden = false;
+      return;
+    }
+    const top = box.scrollTop, r = items[5].getBoundingClientRect();
+    box.style.maxHeight = Math.round(r.top - box.getBoundingClientRect().top + top + r.height / 2) + "px";
+    box.classList.add("folded");
+    box.tabIndex = 0; box.setAttribute("role", "region"); box.setAttribute("aria-label", box.dataset.fold + " – lista przewijana");
+    box.scrollTop = top;
+  }
+  if (folds.length) {
+    const all = () => folds.forEach(fold);
+    let timer;
+    all();
+    window.addEventListener("load", all);
+    window.addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(all, 150); });
+  }
+
+  /* ---------- Urlopy: wyszukiwarka i filtr nieobecnych ---------- */
+  const leaveFilter = $("[data-leave-filter]");
+  if (leaveFilter) {
+    const q = $("#leave-q"), off = $("#leave-off"), out = $("#leave-n"), none = $("#leave-none");
+    const plain = s => s.toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+    const trs = $$("tr[data-emp]").map(tr => ({ tr, name: plain(tr.dataset.emp), off: "off" in tr.dataset }));
+    const total = $$("[data-leave-grid] tr[data-emp]").length;
+    const params = new URLSearchParams(location.search);
+    q.value = params.get("szukaj") || ""; off.checked = params.get("nieobecni") === "1";
+    const apply = () => {
+      const text = plain(q.value);
+      trs.forEach(x => (x.tr.hidden = !x.name.includes(text) || (off.checked && !x.off)));
+      const n = $$("[data-leave-grid] tr[data-emp]:not([hidden])").length;
+      $$("[data-leave-grid], [data-leave-table]").forEach(w => (w.hidden = !n));
+      none.hidden = n > 0;
+      out.textContent = text || off.checked ? "Pokazano " + n + " z " + total : "";
+      $$("[data-month-nav] a").forEach(a => {  // filtr zostaje przy zmianie miesiąca
+        const u = new URL(a.href);
+        text ? u.searchParams.set("szukaj", q.value.trim()) : u.searchParams.delete("szukaj");
+        off.checked ? u.searchParams.set("nieobecni", "1") : u.searchParams.delete("nieobecni");
+        a.href = u.pathname + u.search;
+      });
+    };
+    leaveFilter.hidden = false;
+    q.addEventListener("input", apply); off.addEventListener("change", apply); apply();
+  }
+
+  /* Kalendarz firmy na telefonie: przewijamy do dzisiejszego dnia. */
+  const leaveGrid = $("[data-leave-grid]");
+  if (leaveGrid) {
+    const now = $("thead .now", leaveGrid), who = $(".lg-who", leaveGrid);
+    if (now) leaveGrid.scrollLeft = now.offsetLeft - who.offsetWidth - 40;
+  }
+
+  /* ---------- Urlopy: zaznaczanie dni w kalendarzu ---------- */
+  const leaveForm = $("[data-leave-form]");
+  if (leaveForm) {
+    const D = JSON.parse(leaveForm.dataset.leave);
+    const MONTHS = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"];
+    const field = $("#days"), emp = $("#employee_id"), kind = $("#kind"), resp = $("#responsible");
+    const box = $("[data-days]", leaveForm), title = $("[data-month]", leaveForm), sum = $("[data-summary]", leaveForm);
+    const chosen = new Set(field.value.split(",").filter(Boolean));
+    const start = [...chosen].sort()[0] || D.today;
+    let year = +start.slice(0, 4), month = +start.slice(5, 7) - 1;
+    const busy = () => D.busy[emp.value] || {};
+    const word = n => n + (n === 1 ? " dzień" : " dni");
+    const nice = s => s.slice(8) + "." + s.slice(5, 7) + "." + s.slice(0, 4);
+
+    function line(text, bad) { const p = document.createElement("div"); p.textContent = text; if (bad) p.className = "neg"; sum.append(p); }
+    function summary() {
+      const list = [...chosen].sort();
+      field.value = list.join(",");
+      sum.innerHTML = "";
+      line("Zaznaczono: " + word(list.length));
+      const clash = list.filter(d => busy()[d]);
+      if (clash.length) line("Te dni mają już inny wpis tego pracownika: " + clash.map(nice).join(", "), true);
+      if (!emp.value || !D.limitKinds.includes(kind.value)) return;
+      const years = [...new Set(list.map(d => d.slice(0, 4)))];
+      (years.length ? years : [D.today.slice(0, 4)]).forEach(y => {
+        const b = (D.balances[emp.value] || {})[y], n = list.filter(d => d.startsWith(y)).length;
+        if (!b) return;
+        if (!b.set) { line("Brak limitu urlopu na " + y + " rok."); return; }
+        line("Po zapisaniu zostanie w " + y + " roku: " + word(b.left - n) + (b.left - n < 0 ? " (przekroczony limit)" : ""), b.left - n < 0);
+        if (kind.value === "na_zadanie") line("Na żądanie zostanie: " + word(b.od - n) + (b.od - n < 0 ? " (przekroczony limit)" : ""), b.od - n < 0);
+      });
+    }
+    function draw(focusDay) {
+      title.textContent = MONTHS[month] + " " + year;
+      box.innerHTML = "";
+      const names = [], first = (new Date(year, month, 1).getDay() + 6) % 7, count = new Date(year, month + 1, 0).getDate();
+      for (let n = 1; n <= count; n++) {
+        const key = iso(new Date(year, month, n)), wd = (first + n - 1) % 7, hol = D.holidays[key], taken = busy()[key];
+        const b = document.createElement("button");
+        b.type = "button"; b.textContent = n; b.dataset.day = key;
+        if (n === 1) b.style.gridColumnStart = first + 1;
+        if (wd > 4) b.classList.add("we");
+        if (hol) { b.classList.add("hol"); names.push(n + " – " + hol); }
+        if (key === D.today) b.classList.add("now");
+        b.setAttribute("aria-pressed", chosen.has(key));
+        const info = [hol, taken].filter(Boolean).join(", ");
+        if (info) b.title = info;
+        b.setAttribute("aria-label", nice(key) + (info ? ", " + info : ""));
+        if (taken && !chosen.has(key)) b.disabled = true;
+        b.addEventListener("click", () => { chosen.has(key) ? chosen.delete(key) : chosen.add(key); draw(key); });
+        box.append(b);
+        if (focusDay === key) b.focus();
+      }
+      $("[data-holidays]", leaveForm).textContent = names.length ? "Święta: " + names.join(", ") : "";
+      summary();
+    }
+    const move = n => { const d = new Date(year, month + n, 1); year = d.getFullYear(); month = d.getMonth(); draw(); };
+    $("[data-prev]", leaveForm).addEventListener("click", () => move(-1));
+    $("[data-next]", leaveForm).addEventListener("click", () => move(1));
+    $("[data-clear]", leaveForm).addEventListener("click", () => { chosen.clear(); draw(); });
+    $$("[data-range]", leaveForm).forEach(btn => btn.addEventListener("click", () => {
+      const a = $("#range_from").value, b = $("#range_to").value || a;
+      if (!a) { $("#range_from").focus(); return; }
+      if (b < a) { $("#range_to").focus(); return; }
+      const p = a.split("-").map(Number);
+      for (let i = 0; i < 366; i++) {
+        const d = new Date(p[0], p[1] - 1, p[2] + i), key = iso(d);
+        if (key > b) break;
+        if (busy()[key] || (btn.dataset.range === "work" && (d.getDay() % 6 === 0 || D.holidays[key]))) continue;
+        chosen.add(key);
+      }
+      year = p[0]; month = p[1] - 1; draw();
+    }));
+    let own = resp.value === "" || resp.value === emp.value;
+    resp.addEventListener("change", () => { own = false; });
+    emp.addEventListener("change", () => { if (own) resp.value = emp.value; draw(); });
+    const kindChange = () => { $("#remind-box").hidden = "restricted" in kind.selectedOptions[0].dataset; summary(); };
+    kind.addEventListener("change", kindChange);
+    leaveForm.addEventListener("submit", e => {
+      if (chosen.size) return;
+      e.preventDefault(); sum.innerHTML = ""; line("Zaznacz w kalendarzu co najmniej jeden dzień.", true); sum.scrollIntoView({ block: "center" });
+    });
+    draw(); kindChange();
+  }
+
   /* ---------- Konto użytkownika: uprawnienia ---------- */
   const roleSel = $("[data-role-select]"), permBox = $("#perm-box");
   roleSel && permBox && roleSel.addEventListener("change", () => { permBox.hidden = roleSel.value === "owner"; });

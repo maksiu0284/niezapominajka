@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, errors_box with context %}
+{% block title %}{{ ("Edycja: " ~ meta.one|lower) if v.id else meta.new }}{% endblock %}
+{% block content %}
+{% set here = "/m/employees/%s"|format(emp.id) %}
+<div class="crumbs"><a href="{{ here }}#{{ meta.anchor }}">{{ emp.first_name }} {{ emp.last_name }}</a></div>
+<div class="page-head"><h1>{{ ("Edycja: " ~ meta.one|lower) if v.id else meta.new }}</h1></div>
+<form method="post" action="{{ here }}/{{ sub }}/{{ (v.id ~ '/edycja') if v.id else 'nowy' }}" class="card card-pad form" style="max-width:760px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ errors_box(errors) }}
+  <div class="form-grid">
+    {% for name, label, kind, req in meta.fields %}
+    <div class="field {{ 'full' if kind == 'textarea' or loop.first }}"><label for="s_{{ name }}">{{ label }}{% if req %} <span class="req">*</span>{% endif %}</label>
+      {% if kind == "textarea" %}<textarea name="{{ name }}" id="s_{{ name }}" rows="2">{{ v[name] or "" }}</textarea>
+      {% else %}<input type="{{ kind }}" name="{{ name }}" id="s_{{ name }}" value="{{ v[name] or '' }}" {{ 'required' if req }}
+        {% if sub == 'uprawnienia' and name == 'name' %}list="lic-names" placeholder="np. Prawo jazdy, SEP, UDT – wózki widłowe"{% elif name == 'categories' %}placeholder="np. B, C+E albo E1 do 1 kV"{% elif sub == 'sprzet' and name == 'name' %}placeholder="np. Telefon, klucze, kurtka robocza"{% endif %}>{% endif %}
+      {% if name == "valid_until" %}<span class="hint">Zostaw puste, jeśli uprawnienie jest bezterminowe.</span>{% endif %}</div>
+    {% endfor %}
+  </div>
+  {% if sub == "uprawnienia" %}
+  <datalist id="lic-names"><option>Prawo jazdy</option><option>Uprawnienia SEP</option><option>UDT – wózki widłowe</option><option>UDT – suwnice</option><option>Karta kierowcy</option><option>Uprawnienia spawalnicze</option></datalist>
+  <div class="recur-box stack">
+    <label class="check"><input type="checkbox" name="remind" value="1" {{ 'checked' if v.remind }} data-toggle-box="lic-remind"><span><strong>Przypomnij o końcu ważności</strong><br><span class="muted xs">Program doda termin z datą „Ważne do”.</span></span></label>
+    <div class="field" id="lic-remind" {% if not v.remind %}hidden{% endif %}><label for="remind_days">Ile dni wcześniej</label><input type="number" name="remind_days" id="remind_days" min="0" max="365" value="{{ v.remind_days }}" placeholder="domyślnie {{ settings.remind_days }}"></div>
+  </div>
+  {% endif %}
+  <div class="form-actions"><a class="btn" href="{{ here }}#{{ meta.anchor }}">Anuluj</a><span class="spacer"></span><button class="btn btn-primary" type="submit">{{ icon("check") }}Zapisz</button></div>
+</form>
+{% endblock %}

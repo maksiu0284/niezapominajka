@@ -1,0 +1,31 @@
+<section class="section" id="uprawnienia">
+  <div class="section-head"><h2>Uprawnienia{{ count(extra.licenses|length) }}</h2>
+    {% if P.edit %}<a class="btn btn-sm" href="{{ here }}/uprawnienia/nowy">{{ icon("plus") }}Dodaj</a>{% endif %}</div>
+  {% if extra.licenses %}
+  <div class="card table-wrap" data-fold="Uprawnienia" data-fold-items="tbody > tr"><table class="table resp">
+    <thead><tr><th>Uprawnienie</th><th>Nr dokumentu</th><th>Kategorie</th><th>Ważne do</th>{% if P.edit or P.delete %}<th><span class="sr-only">Akcje</span></th>{% endif %}</tr></thead>
+    <tbody>{% for x in extra.licenses %}
+      <tr><td><strong>{{ x.name }}</strong>{% if x.notes %}<br><span class="small muted">{{ x.notes }}</span>{% endif %}</td>
+        <td data-l="Nr dokumentu">{{ x.number or "—" }}</td><td data-l="Kategorie">{{ x.categories or "—" }}</td>
+        <td data-l="Ważne do">{% if x.valid_until %}{% if x.valid_until < today %}<span class="pill pill-off">{{ x.valid_until|d }} – nieważne</span>{% else %}{{ x.valid_until|d }}{% endif %}{% if x.term_id %} <a class="xs" href="/terminy/{{ x.term_id }}">przypomnienie</a>{% endif %}{% else %}bezterminowo{% endif %}</td>
+        {% if P.edit or P.delete %}<td class="acts-cell no-print">{% if P.edit %}<a class="btn btn-sm btn-ghost btn-icon" href="{{ here }}/uprawnienia/{{ x.id }}/edycja" aria-label="Edytuj: {{ x.name }}">{{ icon("edit") }}</a>{% endif %}
+          {% if P.delete %}{{ confirm_delete(here ~ "/uprawnienia/" ~ x.id ~ "/usun", "Usuń uprawnienie", "Usunąć „" ~ x.name ~ "” razem z otwartym przypomnieniem?", btn_class="btn btn-sm btn-ghost", btn_text="") }}{% endif %}</td>{% endif %}</tr>
+    {% endfor %}</tbody></table></div>
+  {% else %}<div class="card card-pad"><p class="small muted">Brak zapisanych uprawnień.</p></div>{% endif %}
+</section>
+
+<section class="section" id="sprzet">
+  <div class="section-head"><h2>Wydany sprzęt{{ count(extra["items"]|length) }}</h2>
+    {% if P.edit %}<a class="btn btn-sm" href="{{ here }}/sprzet/nowy">{{ icon("plus") }}Wydaj</a>{% endif %}</div>
+  {% if extra["items"] %}
+  <div class="card table-wrap" data-fold="Wydany sprzęt" data-fold-items="tbody > tr"><table class="table resp">
+    <thead><tr><th>Co</th><th>Numer / rozmiar</th><th>Wydano</th><th>Zwrot</th>{% if P.edit or P.delete %}<th><span class="sr-only">Akcje</span></th>{% endif %}</tr></thead>
+    <tbody>{% for x in extra["items"] %}
+      <tr><td><strong>{{ x.name }}</strong>{% if x.notes %}<br><span class="small muted">{{ x.notes }}</span>{% endif %}</td>
+        <td data-l="Numer / rozmiar">{{ x.number or "—" }}</td><td data-l="Wydano">{{ x.issued_on|d if x.issued_on else "—" }}</td>
+        <td data-l="Zwrot">{% if x.returned_on %}{{ x.returned_on|d }}{% elif P.edit %}<form method="post" class="inline-form" action="{{ here }}/sprzet/{{ x.id }}/zwrot"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm" type="submit">{{ icon("undo") }}Zwrócono</button></form>{% else %}<span class="pill">u pracownika</span>{% endif %}</td>
+        {% if P.edit or P.delete %}<td class="acts-cell no-print">{% if P.edit %}<a class="btn btn-sm btn-ghost btn-icon" href="{{ here }}/sprzet/{{ x.id }}/edycja" aria-label="Edytuj: {{ x.name }}">{{ icon("edit") }}</a>{% endif %}
+          {% if P.delete %}{{ confirm_delete(here ~ "/sprzet/" ~ x.id ~ "/usun", "Usuń wpis", "Usunąć wpis „" ~ x.name ~ "”?", btn_class="btn btn-sm btn-ghost", btn_text="") }}{% endif %}</td>{% endif %}</tr>
+    {% endfor %}</tbody></table></div>
+  {% else %}<div class="card card-pad"><p class="small muted">Brak wydanego sprzętu.</p></div>{% endif %}
+</section>

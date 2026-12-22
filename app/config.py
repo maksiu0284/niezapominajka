@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Niezapominajka"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.1.1"
 APP_TAGLINE = "Przypominajka ważnych terminów w firmie"
 AUTHOR = "Maksymilian Staszewski"
 AUTHOR_EMAIL = "maksymilianstaszewski@gmail.com"
@@ -87,6 +87,8 @@ MODULES = {
             {"name": "first_name", "label": "Imię", "type": "text", "required": True},
             {"name": "last_name", "label": "Nazwisko", "type": "text", "required": True},
             {"name": "position", "label": "Stanowisko", "type": "text"},
+            {"name": "department", "label": "Dział", "type": "text"},
+            {"name": "supervisor_id", "label": "Przełożony", "type": "employee"},
             {"name": "phone", "label": "Telefon (do SMS)", "type": "tel"},
             {"name": "email", "label": "E-mail", "type": "email"},
             {"name": "contract_type", "label": "Rodzaj umowy", "type": "text"},
@@ -94,9 +96,17 @@ MODULES = {
             {"name": "notify_channel", "label": "Automatyczne powiadomienia", "type": "select",
              "options": USER_CHANNELS, "default": "none",
              "hint": "Działa, gdy właściciel włączy automatyczne powiadomienia w panelu."},
+            {"name": "emergency_name", "label": "Kontakt awaryjny", "type": "text",
+             "hint": "Do kogo dzwonić w razie wypadku."},
+            {"name": "emergency_relation", "label": "Kim jest dla pracownika", "type": "text",
+             "hint": "Np. żona, brat, rodzic."},
+            {"name": "emergency_phone", "label": "Telefon kontaktu awaryjnego", "type": "tel", "hint": ""},
             {"name": "notes", "label": "Uwagi", "type": "textarea"},
+            # „restricted”: widoczne i eksportowane tylko dla osób z prawem edycji modułu.
+            {"name": "private_notes", "label": "Notatki poufne", "type": "textarea", "restricted": True,
+             "hint": "Widzą je tylko osoby z prawem edycji pracowników."},
         ],
-        "list_fields": ["position", "phone"],
+        "list_fields": ["position", "department", "phone"],
     },
     "vehicles": {
         "label": "Pojazdy",
@@ -107,9 +117,10 @@ MODULES = {
         "table": "vehicles",
         "has_objects": True,
         "fields": [
-            {"name": "name", "label": "Nazwa / oznaczenie", "type": "text", "required": True},
             {"name": "registration", "label": "Numer rejestracyjny", "type": "text",
              "required": True, "unique": True, "upper": True},
+            # Nazwa jest opcjonalna; kolumna w bazie jest NOT NULL, więc brak zapisujemy jako pusty tekst.
+            {"name": "name", "label": "Nazwa / oznaczenie", "type": "text", "blank": ""},
             {"name": "brand_model", "label": "Marka i model", "type": "text"},
             {"name": "vin", "label": "VIN", "type": "text", "upper": True},
             {"name": "production_year", "label": "Rok produkcji", "type": "number"},
@@ -160,6 +171,48 @@ ACTIONS = {
     "notify": "Powiadamianie",
 }
 
+# Urlopy i nieobecności. „limit”: dni zmniejszają roczną pulę; „restricted”: tylko prawo edycji (i sam pracownik).
+LEAVE_KINDS = {
+    "wypoczynkowy": {"label": "Urlop wypoczynkowy", "code": "W", "limit": True},
+    "na_zadanie": {"label": "Urlop na żądanie", "code": "Ż", "limit": True},
+    "bezplatny": {"label": "Urlop bezpłatny", "code": "B", "limit": False},
+    "okolicznosciowy": {"label": "Urlop okolicznościowy", "code": "O", "limit": False},
+    "opieka": {"label": "Opieka nad dzieckiem", "code": "D", "limit": False},
+    "inny": {"label": "Inna nieobecność", "code": "I", "limit": False},
+    "zwolnienie": {"label": "Zwolnienie lekarskie", "code": "L4", "limit": False, "restricted": True},
+}
+LEAVE_ON_DEMAND_DEFAULT = 4
+LEAVE_TERM_CATEGORY = "Zaplanowany urlop"
+LICENSE_TERM_CATEGORY = "Uprawnienia (UDT, SEP, prawo jazdy)"
+
+# Historia serwisowa pojazdów i maszyn.
+HISTORY_MODULES = ("vehicles", "machines")
+HISTORY_KINDS = {
+    "przeglad": "Przegląd",
+    "serwis": "Serwis",
+    "naprawa": "Naprawa",
+    "opony": "Opony",
+    "udt": "UDT",
+    "inne": "Inne",
+}
+# Rodzaje, których nie można usunąć: „ostatni przegląd / serwis” i wpisy z terminów na nich polegają.
+HISTORY_KINDS_LOCKED = ("przeglad", "serwis", "udt", "inne")
+# Dodatkowe działy w panelu właściciela: rodzaje wpisów i własne pola historii.
+HISTORY_SECTIONS = {
+    "history_vehicles": {"label": "Historia pojazdów", "icon": "wrench", "module": "vehicles"},
+    "history_machines": {"label": "Historia maszyn", "icon": "wrench", "module": "machines"},
+}
+HISTORY_RESULTS = {"pozytywny": "Pozytywny", "z_uwagami": "Z uwagami", "negatywny": "Negatywny"}
+METER = {"vehicles": {"label": "Przebieg", "unit": "km"}, "machines": {"label": "Motogodziny", "unit": "mth"}}
+
+# Kategorie plików w karcie pracownika.
+FILE_CATEGORIES = {
+    "umowy": "Umowy",
+    "badania": "Badania",
+    "certyfikaty": "Certyfikaty i szkolenia",
+    "inne": "Inne",
+}
+
 INTERVAL_UNITS = {"days": "dni", "months": "miesięcy", "years": "lat"}
 
 # (moduł, nazwa, co ile, jednostka)
@@ -204,6 +257,8 @@ DEFAULT_SETTINGS = {
     "company_name": "",
     "remind_days": "30",
     "urgent_days": "7",
+    # Czy dni urlopu odejmować najpierw z puli zaległej (1) czy z bieżącej (0).
+    "leave_carry_first": "1",
     "setup_done": "0",
     "template_sms": DEFAULT_TEMPLATES["sms"],
     "template_email_subject": DEFAULT_TEMPLATES["email_subject"],

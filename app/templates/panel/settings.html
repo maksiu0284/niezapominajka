@@ -14,6 +14,9 @@
       <div class="field"><label for="remind_days">Przypominaj na ile dni przed terminem</label><input type="number" name="remind_days" id="remind_days" min="1" max="365" value="{{ settings.remind_days }}" required>
         <span class="hint">Pojedynczy termin może mieć własny okres.</span></div>
       <div class="field"><label for="urgent_days">Pilne na ile dni przed</label><input type="number" name="urgent_days" id="urgent_days" min="0" max="365" value="{{ settings.urgent_days }}" required></div>
+      <div class="field full"><span class="label">Urlopy</span>
+        <label class="check"><input type="checkbox" name="leave_carry_first" value="1" {{ 'checked' if settings.leave_carry_first != '0' }}>
+        <span><strong>Najpierw odliczaj urlop zaległy</strong><br><span class="xs muted">Gdy wyłączone, program odlicza najpierw dni z bieżącego roku. Limity pracowników wpiszesz w <a href="/urlopy/limity">Urlopy → Limity urlopów</a>.</span></span></label></div>
     </div>
   </div>
   <div class="card card-pad form">

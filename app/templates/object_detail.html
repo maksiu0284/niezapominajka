@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, term_row, initials, file_list, confirm_delete with context %}
+{% from "macros.html" import icon, term_row, initials, file_list, confirm_delete, balance_facts, change_rows, count with context %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
 {% set P = perms[module] %}
@@ -12,10 +12,10 @@
     <div>
       <h1>{{ title }}</h1>
       <p class="sub">
-        {% if module == "employees" %}{{ obj.position or "Pracownik" }}{% elif module == "vehicles" %}{{ obj.brand_model or "Pojazd" }}{% else %}{{ obj.manufacturer or "Maszyna" }}{% if obj.location %} · {{ obj.location }}{% endif %}{% endif %}
+        {% if module == "employees" %}{{ obj.position or "Pracownik" }}{% if obj.department %} · {{ obj.department }}{% endif %}{% elif module == "vehicles" %}{{ obj.brand_model or "Pojazd" }}{% else %}{{ obj.manufacturer or "Maszyna" }}{% if obj.location %} · {{ obj.location }}{% endif %}{% endif %}
       </p>
       <p class="row mt-2">
-        {% if open_terms %}<span class="pill">{{ open_terms|length }} otwartych terminów</span>{% endif %}
+        {% if open_terms %}<span class="pill">Otwarte terminy: {{ open_terms|length }}</span>{% endif %}
         {% if own %}<span class="pill pill-owner">{{ icon("user") }}Twoja karta</span>{% endif %}
       </p>
     </div>
@@ -27,22 +27,34 @@
   </div>
 </div>
 
+{% if module == "employees" %}
+<div class="stats">
+  <div class="stat stat-overdue"><span class="n">{{ extra.sum_overdue }}</span><span class="l">Po terminie</span></div>
+  <div class="stat stat-soon"><span class="n">{{ extra.sum_30 }}</span><span class="l">Terminy w ciągu 30 dni</span></div>
+  <a class="stat stat-leave" href="#urlopy"><span class="n">{{ extra.balance.left if extra.balance.is_set or extra.balance.total else "—" }}</span><span class="l">Pozostało dni urlopu</span></a>
+</div>
+{% endif %}
+
 <div class="layout-2">
   <div>
     <section>
-      <div class="section-head"><h2>Terminy</h2>
+      <div class="section-head"><h2>Terminy{{ count(open_terms|length) }}</h2>
         {% if P.add %}<a class="btn btn-sm" href="/terminy/nowy?modul={{ module }}&obiekt={{ obj.id }}">{{ icon("plus") }}Dodaj</a>{% endif %}</div>
       {% if open_terms %}
-      <div class="terms">{% for t in open_terms %}{{ term_row(t, perms, False) }}{% endfor %}</div>
+      <div class="terms" data-fold="Terminy">{% for t in open_terms %}{{ term_row(t, perms, False) }}{% endfor %}</div>
       {% else %}
       <div class="card empty" style="padding:var(--space-6)"><p>Brak otwartych terminów.</p></div>
       {% endif %}
     </section>
 
+    {% if module == "employees" %}{% include "parts/employee_leave.html" %}{% endif %}
+    {% if extra.history %}{% include "parts/history.html" %}{% endif %}
+    {% if module == "employees" %}{% include "parts/employee_subs.html" %}{% endif %}
+
     {% if done_terms %}
     <section class="section">
-      <div class="section-head"><h2>Historia wykonanych</h2><span class="muted small">{{ done_terms|length }}</span></div>
-      <div class="card table-wrap">
+      <div class="section-head"><h2>{{ "Pozostałe wykonane terminy" if extra.history else "Historia wykonanych" }}{{ count(done_terms|length) }}</h2></div>
+      <div class="card table-wrap" data-fold="Wykonane terminy" data-fold-items="tbody > tr">
         <table class="table resp">
           <thead><tr><th>Sprawa</th><th>Termin</th><th>Wykonano</th><th>Uwagi</th></tr></thead>
           <tbody>
@@ -61,10 +73,10 @@
     <div class="card card-pad">
       <h2 style="margin-bottom:var(--space-4)">Dane</h2>
       <dl class="kv">
-        {% for f in meta.fields if f.type != "textarea" %}
+        {% for f in fields if f.type != "textarea" %}
         <dt>{{ f.label }}</dt>
         <dd>{% set v = obj.get(f.name) %}
-          {% if f.type == "employee" %}{% if responsible %}<a href="/m/employees/{{ responsible.id }}">{{ responsible.first_name }} {{ responsible.last_name }}</a>{% if responsible.phone %} · {{ responsible.phone }}{% endif %}{% else %}—{% endif %}
+          {% if f.type == "employee" %}{% set who = people.get(f.name) %}{% if who %}{% if perms.employees.view %}<a href="/m/employees/{{ who.id }}">{{ who.first_name }} {{ who.last_name }}</a>{% else %}{{ who.first_name }} {{ who.last_name }}{% endif %}{% if who.phone %} · {{ who.phone }}{% endif %}{% else %}—{% endif %}
           {% elif f.type == "select" %}{{ f.options.get(v or f.default, "—") }}
           {% elif f.type == "date" %}{{ v|d if v else "—" }}
           {% elif f.type == "tel" and v %}<a href="tel:{{ v|replace(' ', '') }}">{{ v }}</a>
@@ -76,29 +88,46 @@
         {% endfor %}
       </dl>
       {% if obj.notes %}<hr class="divider"><p class="small" style="white-space:pre-line">{{ obj.notes }}</p>{% endif %}
+      {% if P.edit and obj.private_notes %}<hr class="divider"><p class="small"><strong>{{ icon("lock") }} Notatki poufne</strong></p><p class="small mt-2" style="white-space:pre-line">{{ obj.private_notes }}</p>{% endif %}
     </div>
 
-    {% if module == "employees" and (extra.vehicles or extra.machines or extra.account) %}
+    {% if module == "employees" and (extra.vehicles or extra.machines or extra.account or extra.subordinates) %}
     <div class="card card-pad stack">
       <h2>Powiązania</h2>
       {% if extra.account %}<p class="small">{{ icon("key") }} Konto w programie: <strong>{{ extra.account.username }}</strong></p>{% endif %}
-      {% for v in extra.vehicles %}<p class="small m-vehicles">{{ icon("truck") }} {% if perms.vehicles.view %}<a href="/m/vehicles/{{ v.id }}">{{ v.name }} ({{ v.registration }})</a>{% else %}{{ v.name }} ({{ v.registration }}){% endif %}</p>{% endfor %}
+      {% for v in extra.vehicles %}<p class="small m-vehicles">{{ icon("truck") }} {% if perms.vehicles.view %}<a href="/m/vehicles/{{ v.id }}">{{ v.display }}</a>{% else %}{{ v.display }}{% endif %}</p>{% endfor %}
       {% for mch in extra.machines %}<p class="small">{{ icon("cog") }} {% if perms.machines.view %}<a href="/m/machines/{{ mch.id }}">{{ mch.name }}</a>{% else %}{{ mch.name }}{% endif %}</p>{% endfor %}
+      {% if extra.subordinates %}<p class="small">{{ icon("users") }} Podwładni: {% for e in extra.subordinates %}{% if P.view %}<a href="/m/employees/{{ e.id }}">{{ e.first_name }} {{ e.last_name }}</a>{% else %}{{ e.first_name }} {{ e.last_name }}{% endif %}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
     </div>
     {% endif %}
 
-    <div class="card card-pad stack">
-      <h2>{{ icon("clip") }} Pliki</h2>
-      {{ file_list(attachments, P.delete, here) }}
+    <div class="card card-pad stack" id="pliki">
+      <h2>{{ icon("clip") }} Pliki{{ count(attachments|length) }}</h2>
+      <div class="files-box" data-fold="Pliki" data-fold-items=".file">
+      {% if module == "employees" and attachments %}
+        {% for key, label in (FILE_CATEGORIES.items()|list) + [("", "Bez kategorii")] %}
+        {% set group = attachments|selectattr("category", "in", [key] if key else ["", none])|list %}
+        {% if group %}<h3 class="group-label">{{ label }}</h3>{{ file_list(group, P.delete, here ~ "#pliki", True, P.edit) }}{% endif %}
+        {% endfor %}
+      {% else %}{{ file_list(attachments, P.delete, here) }}{% endif %}
+      </div>
       {% if P.edit %}
       <form method="post" action="/zalaczniki" enctype="multipart/form-data" class="stack">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="module" value="{{ module }}">
         <input type="hidden" name="object_id" value="{{ obj.id }}"><input type="hidden" name="back" value="{{ here }}">
-        <input type="file" name="files" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ods,.odt,.odp,.ppt,.pptx,.txt,.rtf,.csv,image/*">
+        {% if module == "employees" %}<div class="field"><label for="file_category">Kategoria nowych plików</label><select name="file_category" id="file_category"><option value="">bez kategorii</option>{% for k, l in FILE_CATEGORIES.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>{% endif %}
+        <input type="file" name="files" aria-label="Pliki" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ods,.odt,.odp,.ppt,.pptx,.txt,.rtf,.csv,image/*">
         <button class="btn btn-sm" type="submit">{{ icon("upload") }}Dodaj pliki</button>
       </form>
       {% endif %}
     </div>
+
+    {% if P.edit and extra.changes %}
+    <div class="card card-pad stack">
+      <div class="row between"><h2>{{ icon("book") }} Historia zmian</h2><a class="small" href="{{ here }}/zmiany">Wszystkie</a></div>
+      <ul class="changes">{{ change_rows(extra.changes) }}</ul>
+    </div>
+    {% endif %}
   </aside>
 </div>
 {% endblock %}

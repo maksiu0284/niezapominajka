@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, errors_box, history_fields, file_list with context %}
+{% block title %}{{ "Edycja wpisu" if v.id else "Nowy wpis" }} – historia serwisowa{% endblock %}
+{% block content %}
+{% set card = "/m/%s/%s"|format(module, obj.id) %}
+{% set here = "/historia/%s/edycja"|format(v.id) if v.id else card ~ "/historia/nowy" %}
+<div class="crumbs"><a href="{{ card }}#historia">{{ title }}</a></div>
+<div class="page-head"><h1>{{ "Edycja wpisu w historii" if v.id else "Nowy wpis w historii" }}</h1></div>
+<form method="post" action="{{ here }}" enctype="multipart/form-data" class="card card-pad form" style="max-width:760px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ errors_box(errors) }}
+  <div class="form-grid">
+    <div class="field"><label for="h_done_on">Data wykonania <span class="req">*</span></label><input type="date" name="h_done_on" id="h_done_on" value="{{ v.done_on or '' }}" required></div>
+    {{ history_fields(v, module, cvalues) }}
+  </div>
+  <div class="field"><label for="files">Dołącz pliki (faktura, protokół, zdjęcie)</label>
+    <input type="file" name="files" id="files" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ods,.odt,.odp,.ppt,.pptx,.txt,.rtf,.csv,image/*"></div>
+  <div class="form-actions"><a class="btn" href="{{ card }}#historia">Anuluj</a><span class="spacer"></span><button class="btn btn-primary" type="submit">{{ icon("check") }}Zapisz wpis</button></div>
+</form>
+{% if v.id %}
+<div class="card card-pad stack mt-6" style="max-width:760px"><h2>{{ icon("clip") }} Pliki wpisu</h2>
+  {{ file_list(files, perms[module].delete, here) }}
+  {% if v.term_id %}<p class="small muted">Pliki dodane przy oznaczaniu wykonania są w <a href="/terminy/{{ v.term_id }}">terminie</a>.</p>{% endif %}</div>
+{% endif %}
+{% endblock %}

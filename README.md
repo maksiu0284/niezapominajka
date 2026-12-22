@@ -20,10 +20,10 @@ Gotowe pliki są na stronie [Releases](https://github.com/maksiu0284/niezapomina
 
 | Plik | Dla kogo |
 |---|---|
-| `Niezapominajka-1.0.2-instalator.exe` | Windows 10/11, zalecany. Dodaje skrót, autostart i regułę zapory |
-| `Niezapominajka-1.0.2-przenosna.exe` | Windows bez instalacji, np. do testów albo na pendrive |
-| `Niezapominajka-1.0.2-x86_64.AppImage` | Linux z pulpitem (Ubuntu, Debian, Mint, Fedora) |
-| `niezapominajka-1.0.2-linux-serwer.tar.gz` | Linux bez pulpitu: serwer z usługą systemd |
+| `Niezapominajka-1.1.1-instalator.exe` | Windows 10/11, zalecany. Dodaje skrót, autostart i regułę zapory |
+| `Niezapominajka-1.1.1-przenosna.exe` | Windows bez instalacji, np. do testów albo na pendrive |
+| `Niezapominajka-1.1.1-x86_64.AppImage` | Linux z pulpitem (Ubuntu, Debian, Mint, Fedora) |
+| `niezapominajka-1.1.1-linux-serwer.tar.gz` | Linux bez pulpitu: serwer z usługą systemd |
 | kod źródłowy | dowolny system z Pythonem 3.10 lub nowszym |
 
 Pliki exe nie mają podpisu cyfrowego. Przy pierwszym uruchomieniu Windows SmartScreen może pokazać ostrzeżenie „System Windows ochronił ten komputer”. Kliknij wtedy „Więcej informacji”, a potem „Uruchom mimo to”.
@@ -32,7 +32,7 @@ Pliki exe nie mają podpisu cyfrowego. Przy pierwszym uruchomieniu Windows Smart
 
 ### Windows – instalator
 
-1. Uruchom `Niezapominajka-1.0.2-instalator.exe`. Instalator wymaga uprawnień administratora.
+1. Uruchom `Niezapominajka-1.1.1-instalator.exe`. Instalator wymaga uprawnień administratora.
 2. Zaznacz opcje:
    - skrót na pulpicie;
    - uruchamianie po zalogowaniu (zalecane na komputerze-serwerze);
@@ -48,13 +48,13 @@ Program instaluje się w `C:\Program Files\Niezapominajka`, a dane trzyma w `C:\
 
 ### Windows – wersja przenośna
 
-Skopiuj `Niezapominajka-1.0.2-przenosna.exe` do wybranego folderu, np. `C:\Niezapominajka`, i uruchom. Dane powstaną w podfolderze `dane` obok pliku. Jeśli telefony mają się łączyć, dodaj ręcznie regułę zapory (zob. „Zapora sieciowa”).
+Skopiuj `Niezapominajka-1.1.1-przenosna.exe` do wybranego folderu, np. `C:\Niezapominajka`, i uruchom. Dane powstaną w podfolderze `dane` obok pliku. Jeśli telefony mają się łączyć, dodaj ręcznie regułę zapory (zob. „Zapora sieciowa”).
 
 ### Linux – AppImage
 
 ```bash
-chmod +x Niezapominajka-1.0.2-x86_64.AppImage
-./Niezapominajka-1.0.2-x86_64.AppImage
+chmod +x Niezapominajka-1.1.1-x86_64.AppImage
+./Niezapominajka-1.1.1-x86_64.AppImage
 ```
 
 Otworzy się małe okno z adresem programu i przyciskami, a w przeglądarce otworzy się Niezapominajka. Zamknięcie okna zatrzymuje program. Dane są w `~/.local/share/niezapominajka`.
@@ -62,7 +62,7 @@ Otworzy się małe okno z adresem programu i przyciskami, a w przeglądarce otwo
 Jeśli system zgłasza brak FUSE, zainstaluj `libfuse2` (Ubuntu 22.04: `sudo apt install libfuse2`; Ubuntu 24.04 i nowsze: `sudo apt install libfuse2t64`). Możesz też uruchomić program bez FUSE:
 
 ```bash
-./Niezapominajka-1.0.2-x86_64.AppImage --appimage-extract-and-run
+./Niezapominajka-1.1.1-x86_64.AppImage --appimage-extract-and-run
 ```
 
 ### Linux – serwer (bez pulpitu)
@@ -70,8 +70,8 @@ Jeśli system zgłasza brak FUSE, zainstaluj `libfuse2` (Ubuntu 22.04: `sudo apt
 Paczka zawiera własnego Pythona, więc niczego nie trzeba doinstalowywać.
 
 ```bash
-tar -xzf niezapominajka-1.0.2-linux-serwer.tar.gz
-cd niezapominajka-1.0.2-linux-serwer
+tar -xzf niezapominajka-1.1.1-linux-serwer.tar.gz
+cd niezapominajka-1.1.1-linux-serwer
 sudo ./install.sh            # albo: sudo ./install.sh --port 8080
 ```
 
@@ -115,6 +115,20 @@ Te same ustawienia działają przez zmienne środowiskowe `NIEZAPOMINAJKA_PORT`,
 3. **Kod odzyskiwania** jest pokazywany tylko raz. Wydrukuj go albo zapisz i schowaj. Pozwala ustawić nowe hasło właściciela przez link na stronie logowania.
 
 Program nie ma domyślnego konta ani hasła.
+
+## Urlopy i nieobecności
+
+1. **Urlopy → Limity urlopów**: wpisz każdemu pracownikowi liczbę dni na rok i ile z nich może wziąć na żądanie. Przy pierwszym roku wpisz też dni zaległe. Później program przenosi je sam.
+2. **Dodaj urlop** albo kliknięcie dnia w kalendarzu: zaznacz każdy dzień, który ma się liczyć. Święta i weekendy są tylko informacją.
+3. Karta pracownika pokazuje dni wykorzystane, zaplanowane i pozostałe, a **Urlopy** kalendarz całej firmy.
+
+Urlop na żądanie zmniejsza też pulę ogólną. Pozostałe nieobecności nie zmniejszają limitu. Wpisy zmienia właściciel lub osoba z prawem edycji pracowników. Pracownik z powiązanym kontem widzi tylko swoje urlopy. Zwolnienia lekarskie (same daty) widzą osoby z prawem edycji i sam pracownik.
+
+## Historia serwisowa pojazdów i maszyn
+
+Przy oznaczaniu terminu jako **Wykonane** uzupełnij część „Wpis do historii serwisowej”: rodzaj, licznik, opis, wykonawcę, koszt, fakturę i wynik. Naprawę bez terminu dodasz w karcie przyciskiem **Dodaj wpis**. Historię można filtrować, wydrukować i pobrać do Excela, także bez kosztów. Koszty wpisów widzą tylko osoby z prawem edycji; dołączone pliki i kwota w terminie są widoczne dla każdego z podglądem modułu.
+
+Własne rodzaje wpisów dodasz w **Panel → Rodzaje spraw**, a dodatkowe pola w **Panel → Własne pola**, osobno dla pojazdów i maszyn. Rodzaje Przegląd, Serwis, UDT i Inne są stałe. Usunięcie rodzaju nie zmienia starszych wpisów.
 
 ## Telefon
 
@@ -232,7 +246,7 @@ Do subskrypcji spoza sieci firmowej potrzebny jest dostęp zdalny, np. przez Tai
 
 ## Aktualizacje
 
-Program raz dziennie sprawdza na GitHubie, czy jest nowsza wersja, i pokazuje właścicielom pasek z linkiem. Sprawdzanie wyłączysz w Panelu właściciela → Ustawienia → Bezpieczeństwo i aktualizacje. Program wysyła tylko zapytanie o numer wersji, bez danych firmy. Aktualizacja polega na zainstalowaniu nowszej wersji na starą. Dane zostają.
+Program raz dziennie sprawdza na GitHubie, czy jest nowsza wersja, i pokazuje właścicielom pasek z linkiem. Sprawdzanie wyłączysz w Panelu właściciela → Ustawienia → Bezpieczeństwo i aktualizacje. Program wysyła tylko zapytanie o numer wersji, bez danych firmy. Aktualizacja polega na zainstalowaniu nowszej wersji na starą. Dane zostają. Gdy nowa wersja zmienia budowę bazy, program najpierw sam tworzy kopię zapasową, np. z dopiskiem „przed-1.1.1”.
 
 ## Dane programu i kopie zapasowe
 
@@ -280,39 +294,19 @@ sudo ufw allow 8000/tcp
 
 ## Dla twórcy – publikacja na GitHubie
 
-### Pierwsze wypchnięcie kodu
+Wydanie przebiega w trzech krokach: testy i wysłanie kodu, automatyczna budowa szkicu na GitHubie, udostępnienie po próbach. Gotowe komendy są w [PUBLIKACJA.md](PUBLIKACJA.md).
 
-Pliki z `.github/workflows/` wymagają tokenu z uprawnieniem `workflow`. Utwórz token na GitHubie:
+Przy kolejnej wersji zmień numer w `app/config.py`, `app/static/js/sw.js`, `packaging/windows/installer.iss`, `packaging/windows/version.txt`, `packaging/windows/build_windows.bat`, `packaging/linux/niezapominajka.desktop` i w README. Zgodność sprawdzają testy. Dopisz też zmiany do `CHANGELOG.md` i `WYDANIE.md`.
 
-1. Wejdź w Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token.
-2. Zaznacz zakresy `repo` i `workflow`.
-3. Token wpisuj zamiast hasła, gdy git o nie poprosi.
+### Testy
 
 ```bash
-cd niezapominajka
-git init -b main
-git add .
-git commit -m "Niezapominajka 1.0.2"
-git remote add origin https://github.com/maksiu0284/niezapominajka.git
-git push -u origin main
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt pytest httpx
+.venv/bin/python -m pytest -q
 ```
 
-Jeśli repozytorium na GitHubie ma już plik, np. README albo LICENSE, przed `git push` wykonaj `git pull origin main --allow-unrelated-histories`.
-
-### Wydanie wersji
-
-```bash
-git tag v1.0.2
-git push origin v1.0.2
-```
-
-GitHub Actions zbuduje wtedy instalator, wersję przenośną, AppImage i paczkę serwerową. Doda je do strony Releases razem z plikiem `SHA256SUMS.txt`. Przy kolejnej wersji zmień numer w trzech miejscach:
-
-- `app/config.py` (`APP_VERSION`);
-- `packaging/windows/installer.iss`;
-- `packaging/windows/version.txt`.
-
-Dopisz też zmiany do `CHANGELOG.md`.
+Testy działają na tymczasowych bazach z fikcyjnymi danymi. Sprawdzają także aktualizację z wersji 1.0.2 i 1.1.0.
 
 ### Budowa lokalna
 

@@ -46,6 +46,8 @@
  "help": '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
  "moon": '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
  "brain": '<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M12 5v13"/>',
+ "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+ "wrench": '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>',
  "phone": '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
  "upload": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
 } -%}
@@ -127,7 +129,9 @@
 </div>
 {% endmacro %}
 
-{% macro file_list(files, can_delete, back) %}
+{% macro count(n) %}{% if n %} <span class="count">{{ n }}</span>{% endif %}{% endmacro %}
+
+{% macro file_list(files, can_delete, back, categories=False, can_edit=False) %}
 {% if files %}
 <div class="files">
   {% for a in files %}
@@ -136,6 +140,14 @@
     <div class="fname">
       <a href="/zalaczniki/{{ a.id }}" target="_blank" rel="noopener">{{ a.original_name }}</a>
       <small>{{ a.size|size }} · {{ a.uploaded_at[:10]|d }}</small>
+      {% if categories and can_edit %}
+      <form method="post" action="/zalaczniki/{{ a.id }}/kategoria" class="no-print">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <select name="file_category" class="select-sm" data-autosubmit aria-label="Kategoria pliku {{ a.original_name }}">
+          <option value="">bez kategorii</option>{% for k, l in FILE_CATEGORIES.items() %}<option value="{{ k }}" {{ 'selected' if a.category == k }}>{{ l }}</option>{% endfor %}
+        </select>
+      </form>
+      {% endif %}
     </div>
     <a class="btn btn-sm btn-ghost btn-icon" href="/zalaczniki/{{ a.id }}?pobierz=1" aria-label="Pobierz">{{ icon("download") }}</a>
     {% if can_delete %}
@@ -150,6 +162,54 @@
 {% else %}
 <p class="muted small">Brak plików.</p>
 {% endif %}
+{% endmacro %}
+
+{% macro balance_facts(b) %}
+<dl class="bal">
+  <div><dt>Przysługuje</dt><dd>{{ b.total }}</dd><small>{% if b.carry %}{{ b.days }} + {{ b.carry }} zaległe{% else %}limit roczny{% endif %}</small></div>
+  <div><dt>Wykorzystano</dt><dd>{{ b.used }}</dd><small>do dziś</small></div>
+  <div><dt>Zaplanowano</dt><dd>{{ b.planned }}</dd><small>po dzisiejszym dniu</small></div>
+  <div class="{{ 'neg' if b.left < 0 else 'main-n' }}"><dt>Pozostało</dt><dd>{{ b.left }}</dd><small>{% if b.carry_left %}w tym zaległe: {{ b.carry_left }}{% else %}dni urlopu{% endif %}</small></div>
+  <div class="{{ 'neg' if b.on_demand_over }}"><dt>Na żądanie</dt><dd>{{ b.on_demand_left }}</dd><small>użyto {{ b.on_demand_used }} z {{ b.on_demand }}</small></div>
+</dl>
+{% endmacro %}
+
+{% macro custom_inputs(fields, values, soft=False) %}
+{% for cf in fields %}
+<div class="field">
+  <label for="cf_{{ cf.id }}">{{ cf.name }}{% if cf.required %} <span class="req">*</span>{% endif %}</label>
+  <input type="{{ 'date' if cf.field_type == 'date' else 'text' }}" {% if cf.field_type == 'number' %}inputmode="decimal"{% endif %}
+         name="cf_{{ cf.id }}" id="cf_{{ cf.id }}" value="{{ values.get(cf.id, '') or '' }}" {% if cf.required %}{{ 'data-req' if soft else 'required' }}{% endif %}>
+</div>
+{% endfor %}
+{% endmacro %}
+
+{% macro history_fields(v, module, cvalues={}, soft=False) %}
+<div class="field"><label for="h_kind">Rodzaj</label>
+  <select name="h_kind" id="h_kind">{% for k, l in history_kinds(module, v.kind_was).items() %}<option value="{{ k }}" {{ 'selected' if v.kind == k }}>{{ l }}</option>{% endfor %}</select></div>
+<div class="field"><label for="h_meter">{{ METER[module].label }} ({{ METER[module].unit }})</label>
+  <input type="text" inputmode="numeric" name="h_meter" id="h_meter" value="{{ v.meter if v.meter is not none and v.meter is defined else '' }}" autocomplete="off"></div>
+<div class="field full"><label for="h_description">Co zrobiono, użyte części</label>
+  <textarea name="h_description" id="h_description" rows="3">{{ v.description or "" }}</textarea></div>
+<div class="field"><label for="h_contractor">Wykonawca</label>
+  <input type="text" name="h_contractor" id="h_contractor" value="{{ v.contractor or '' }}"></div>
+<div class="field"><label for="h_cost">Koszt (zł)</label>
+  <input type="text" inputmode="decimal" name="h_cost" id="h_cost" value="{{ v.cost|cost_input if v.cost is defined else '' }}" autocomplete="off"></div>
+<div class="field"><label for="h_invoice">Nr faktury</label>
+  <input type="text" name="h_invoice" id="h_invoice" value="{{ v.invoice or '' }}"></div>
+<div class="field"><label for="h_result">Wynik</label>
+  <select name="h_result" id="h_result"><option value="">— nie dotyczy —</option>{% for k, l in HISTORY_RESULTS.items() %}<option value="{{ k }}" {{ 'selected' if v.result == k }}>{{ l }}</option>{% endfor %}</select></div>
+{{ custom_inputs(history_custom(module), cvalues, soft) }}
+{% endmacro %}
+
+{% macro change_rows(rows) %}
+{% for r in rows %}
+<li>
+  <div><strong>{{ r.ts[:10]|d }} {{ r.ts[11:16] }}</strong> · {{ r.username or "program" }}</div>
+  <div>{{ r.description }}</div>
+  {% if r.changes %}<div class="diff">{% for k, b, a in r.changes[:12] %}<div><span class="k">{{ k }}:</span> <del>{{ b if b not in (none, "") else "puste" }}</del> → <ins>{{ a if a not in (none, "") else "puste" }}</ins></div>{% endfor %}</div>{% endif %}
+</li>
+{% endfor %}
 {% endmacro %}
 
 {% macro panel_tabs(active) %}

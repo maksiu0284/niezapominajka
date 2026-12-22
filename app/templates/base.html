@@ -31,6 +31,7 @@
       <a href="/?moje=1&widok=all">{{ icon("user") }}Moje terminy</a>
       {% endif %}
       {% if any_add %}<a href="/terminy/nowy" class="{{ 'active' if path == '/terminy/nowy' }}">{{ icon("plus") }}Dodaj termin</a>{% endif %}
+      {% if perms and (perms.employees.view or user.employee_id) %}<a href="/urlopy" class="{{ 'active' if path.startswith('/urlopy') }}">{{ icon("sun") }}{{ "Urlopy" if perms.employees.view else "Moje urlopy" }}</a>{% endif %}
       {% if perms %}
       <div class="nav-label">Moduły</div>
       {% for key, m in MODULES.items() if perms[key].view %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon with context %}
+{% block title %}Historia serwisowa: {{ title }}{% endblock %}
+{% block content %}
+{% set card = "/m/%s/%s"|format(module, obj.id) %}
+{% set qs = "rodzaj=" ~ (kind|urlencode) ~ "&rok=" ~ (year|urlencode) %}
+<div class="crumbs no-print"><a href="{{ card }}#historia">{{ title }}</a></div>
+<div class="page-head"><div><h1>Historia serwisowa</h1><p class="sub">{{ title }}{% if obj.brand_model %} · {{ obj.brand_model }}{% endif %}{% if obj.vin %} · VIN {{ obj.vin }}{% endif %}{% if kind_label %} · {{ kind_label }}{% endif %}{% if year %} · {{ year }}{% endif %}</p><p class="small muted">{{ settings.company_name }} · stan na {{ today|d }}</p></div>
+  <div class="page-actions">{% if perms[module].edit %}<a class="btn" href="?{{ qs }}&koszty={{ 0 if costs else 1 }}">{{ "Ukryj koszty" if costs else "Pokaż koszty" }}</a>{% endif %}
+    <a class="btn" href="/eksport/historia/{{ module }}/{{ obj.id }}.xlsx?{{ qs }}&koszty={{ 1 if costs else 0 }}">{{ icon("download") }}Excel</a>
+    <button class="btn btn-primary" type="button" data-action="print">{{ icon("printer") }}Drukuj</button></div></div>
+<div class="card table-wrap"><table class="table">
+  <thead><tr><th>Data</th><th>Rodzaj</th><th>{{ METER[module].unit }}</th><th>Co zrobiono</th><th>Wykonawca</th><th>Wynik</th><th>Faktura</th>{% if costs %}<th>Koszt</th>{% endif %}</tr></thead>
+  <tbody>{% for r in rows %}<tr><td style="white-space:nowrap">{{ r.done_on|d }}</td><td>{{ r.kind_label }}</td><td style="white-space:nowrap">{{ r.meter|meter if r.meter is not none else "" }}</td><td><span style="white-space:pre-line">{{ r.description or "" }}</span>{% for n, x in r.custom %}<div class="small"><span class="muted">{{ n }}:</span> {{ x }}</div>{% endfor %}</td><td>{{ r.contractor or "" }}</td><td>{{ r.result_label }}</td><td>{{ r.invoice or "" }}</td>{% if costs %}<td style="white-space:nowrap">{{ r.cost|money if r.cost is not none else "" }}</td>{% endif %}</tr>
+  {% else %}<tr><td colspan="8" class="muted">Brak wpisów.</td></tr>{% endfor %}</tbody>
+  {% if costs and rows %}<tfoot><tr><td colspan="7"><strong>Razem</strong></td><td style="white-space:nowrap"><strong>{{ total|money }}</strong></td></tr></tfoot>{% endif %}
+</table></div>
+{% endblock %}

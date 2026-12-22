@@ -1,0 +1,185 @@
+# Po wysłaniu tagu vX.Y.Z: testy, budowa i próba paczek Windows i Linux, na końcu SZKIC wydania.
+# Szkic udostępnia dopiero autor skryptem opublikuj-wersje.sh (instrukcja: PUBLIKACJA.md).
+name: Instalatory i szkic wydania
+run-name: Niezapominajka ${{ inputs.tag || github.ref_name }} / ${{ inputs.proba || github.event_name }}
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Istniejący tag wersji, np. v1.1.1'
+        required: true
+        type: string
+      proba:
+        description: 'Identyfikator nadawany przez skrypt (opcjonalny)'
+        required: false
+        type: string
+concurrency:
+  group: niezapominajka-wydanie-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  kontrola:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.wersja.outputs.tag }}
+      sha: ${{ steps.wersja.outputs.sha }}
+    steps:
+      - name: Sprawdź format i gałąź
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Nieprawidłowy tag"; exit 1; }
+          [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_REF" == refs/heads/main ]] || { echo "Wybierz gałąź main"; exit 1; }
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - id: wersja
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$sha" == "$GITHUB_SHA" ]] || { echo "Niezgodność zdarzenia z tagiem"; exit 1; }
+          fi
+          ver=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' app/config.py)
+          [[ "v$ver" == "$TAG" ]] || { echo "APP_VERSION ($ver) nie odpowiada tagowi $TAG"; exit 1; }
+          lista=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$lista"; then echo "Wydanie lub szkic już istnieje. Nie nadpisuję."; exit 1; fi
+          printf 'tag=%s\nsha=%s\n' "$TAG" "$sha" >> "$GITHUB_OUTPUT"
+          echo "Buduję $TAG z $sha" >> "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    needs: kontrola
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.kontrola.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest httpx
+      - run: python -m pytest -q
+      - name: AppImage i paczka serwerowa
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y file desktop-file-utils curl
+          bash packaging/linux/build_linux.sh dist
+      - name: Próba AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          chmod +x dist/*.AppImage
+          python packaging/proba_pakietu.py dist/*.AppImage
+      - name: Próba paczki serwerowej
+        run: |
+          mkdir "$RUNNER_TEMP/serwer"
+          tar -xzf dist/*-linux-serwer.tar.gz -C "$RUNNER_TEMP/serwer" --strip-components=1
+          python packaging/proba_pakietu.py "$RUNNER_TEMP/serwer/python/bin/python3" -s "$RUNNER_TEMP/serwer/app/run.py"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: zestaw-linux
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            dist/*.AppImage
+            dist/*-linux-serwer.tar.gz
+
+  windows:
+    needs: kontrola
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.kontrola.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller==6.22.3 -r requirements-desktop.txt pytest httpx
+      - run: python -m pytest -q
+      - name: Program i wersja przenośna
+        shell: pwsh
+        env:
+          TAG: ${{ needs.kontrola.outputs.tag }}
+        run: |
+          pyinstaller --noconfirm --clean --workpath build/win --distpath dist-win packaging/windows/niezapominajka.spec
+          if ($LASTEXITCODE) { exit 1 }
+          $env:NZ_ONEFILE = "1"
+          pyinstaller --noconfirm --workpath build/win1 --distpath dist-win packaging/windows/niezapominajka.spec
+          if ($LASTEXITCODE) { exit 1 }
+          Move-Item dist-win/Niezapominajka-przenosna.exe "dist-win/Niezapominajka-$($env:TAG.Substring(1))-przenosna.exe" -ErrorAction Stop
+      - name: Instalator
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc packaging\windows\installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Próba wersji przenośnej
+        shell: pwsh
+        run: |
+          python packaging/proba_pakietu.py (Get-ChildItem dist-win\*-przenosna.exe).FullName
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Próba instalacji i ponownej instalacji
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem dist-win\*-instalator.exe).FullName
+          $dest = "$env:RUNNER_TEMP\NiezapominajkaTest"
+          foreach ($i in 1, 2) {
+            $p = Start-Process $exe -ArgumentList "/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /DIR=`"$dest`"" -Wait -PassThru
+            if ($p.ExitCode) { throw "Instalacja ${i}: kod $($p.ExitCode)" }
+            python packaging/proba_pakietu.py "$dest\Niezapominajka.exe"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: zestaw-windows
+          overwrite: true
+          if-no-files-found: error
+          path: dist-win/*.exe
+
+  szkic:
+    needs: [kontrola, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ needs.kontrola.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          path: gotowe
+          pattern: zestaw-*
+          merge-multiple: true
+      - name: Tylko szkic, bez publikacji
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.kontrola.outputs.tag }}
+          COMMIT: ${{ needs.kontrola.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$COMMIT" ]] || { echo "Tag zmienił się"; exit 1; }
+          lista=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$lista"; then echo "Szkic lub wydanie już istnieje. Nie nadpisuję."; exit 1; fi
+          cd gotowe
+          v=${TAG#v}
+          pliki=("Niezapominajka-$v-instalator.exe" "Niezapominajka-$v-przenosna.exe" "Niezapominajka-$v-x86_64.AppImage" "niezapominajka-$v-linux-serwer.tar.gz")
+          for f in "${pliki[@]}"; do [[ -f "$f" && ! -L "$f" && $(stat -c %s "$f") -gt 1000000 ]] || { echo "Brak pliku: $f"; exit 1; }; done
+          sha256sum "${pliki[@]}" > SHA256SUMS.txt
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --title "Niezapominajka $v" --notes-file ../WYDANIE.md "${pliki[@]}" SHA256SUMS.txt

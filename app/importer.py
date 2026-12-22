@@ -43,7 +43,7 @@ def template_xlsx():
         [f"{config.APP_NAME} – wzór importu danych"], [],
         ["1. Uzupełnij arkusze Pracownicy, Pojazdy, Maszyny i Terminy. Kolumny z gwiazdką (*) są wymagane."],
         ["2. Daty wpisuj jako datę Excela albo w formacie RRRR-MM-DD lub DD.MM.RRRR."],
-        ["3. Kierowcę, opiekuna i osobę odpowiedzialną wpisz jako „Imię Nazwisko” – tak jak w arkuszu Pracownicy lub w programie."],
+        ["3. Kierowcę, opiekuna, przełożonego i osobę odpowiedzialną wpisz jako „Imię Nazwisko” – tak jak w arkuszu Pracownicy lub w programie."],
         ["4. W arkuszu Terminy kolumna „Dotyczy”:"],
         ["    • Pracownicy – „Imię Nazwisko”,  • Pojazdy – numer rejestracyjny,  • Maszyny – numer inwentarzowy lub nazwa,"],
         ["    • Sprawy firmy – zostaw puste (kontrahenta wpisz w kolumnie „Kontrahent / urząd”)."],
@@ -177,7 +177,7 @@ def parse(content: bytes):
                     if _text(raw):
                         emp_refs[name] = _text(raw)
                 else:
-                    val = _text(raw) or None
+                    val = _text(raw) or f.get("blank")
                     if val and f.get("upper"):
                         val = val.upper()
                 if f.get("required") and val in (None, "") and f["type"] != "employee":
@@ -200,7 +200,7 @@ def parse(content: bytes):
             plan[module].append({"row": rownum, "data": rec, "emp_refs": emp_refs})
 
     known_emps = set(existing_emps) | new_emps
-    for module in ("vehicles", "machines"):
+    for module in SHEETS:
         for item in plan[module]:
             for name, ref in item["emp_refs"].items():
                 if _emp_key(ref) not in known_emps:
@@ -288,7 +288,14 @@ def apply(plan, user_id):
             cur = conn.execute(f"INSERT INTO employees({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
                                list(d.values()) + [now, now])
             emp_ids[_emp_key(f"{d['first_name']} {d['last_name']}")] = cur.lastrowid
+            item["id"] = cur.lastrowid
             counts["employees"] += 1
+        # Przełożony może być w tym samym pliku, w dalszym wierszu – dlatego dopiero teraz.
+        for item in plan["employees"]:
+            for name, ref in item["emp_refs"].items():
+                boss = emp_ids.get(_emp_key(ref))
+                if boss != item["id"]:
+                    conn.execute(f"UPDATE employees SET {name}=? WHERE id=?", (boss, item["id"]))
         obj_ids = {"vehicles": {}, "machines": {}}
         for module in ("vehicles", "machines"):
             for item in plan[module]:

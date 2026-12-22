@@ -1,0 +1,25 @@
+{% set b = extra.balance %}
+<section class="section" id="urlopy">
+  <div class="section-head"><h2>Urlopy {{ b.year }}{{ count(extra.leaves|length) }}</h2>
+    <div class="row no-print">
+      {% if P.edit %}<a class="btn btn-sm" href="/urlopy/limity?rok={{ b.year }}">{{ icon("sliders") }}Limity</a>{% endif %}
+      <a class="btn btn-sm" href="/urlopy">{{ icon("calendar") }}Kalendarz</a>
+      {% if P.edit %}<a class="btn btn-sm btn-primary" href="/urlopy/nowy?pracownik={{ obj.id }}&wroc={{ here|urlencode }}">{{ icon("plus") }}Dodaj urlop</a>{% endif %}
+    </div></div>
+  <div class="card card-pad stack">
+    {% if b.is_set or b.total %}{{ balance_facts(b) }}
+    {% else %}<p class="small muted">Nie ustawiono limitu urlopu na {{ b.year }} rok.{% if P.edit %} <a href="/urlopy/limity?rok={{ b.year }}">Ustaw limit</a>{% endif %}</p>{% endif %}
+    {% set others = [] %}{% for k, n in b.other.items() if n %}{% set _ = others.append(LEAVE_KINDS[k].label ~ ": " ~ days_word(n)) %}{% endfor %}
+    {% if others %}<p class="small muted">Poza limitem – {{ others|join(", ") }}</p>{% endif %}
+    {% if extra.leaves %}
+    <ul class="leave-list" data-fold="Wpisy urlopowe">
+      {% for x in extra.leaves|reverse %}
+      <li><span class="lk lk-{{ x.kind }}" aria-hidden="true">{{ x.meta.code }}</span>
+        <span class="grow"><strong>{{ x.label }}</strong> <span class="muted small">{{ days_word(x.days|length) }}{% if x.planned %} · zaplanowany{% endif %}{% if x.term_id %} · z przypomnieniem{% endif %}</span><br>
+          <span class="small">{{ x.when }}</span>{% if x.note %}<br><span class="small muted">{{ x.note }}</span>{% endif %}</span>
+        {% if P.edit %}<a class="btn btn-sm btn-ghost btn-icon no-print" href="/urlopy/{{ x.id }}/edycja?wroc={{ here|urlencode }}" aria-label="Edytuj: {{ x.label }}, {{ x.when }}">{{ icon("edit") }}</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% elif b.is_set or b.total %}<p class="small muted">Brak wpisów w {{ b.year }} roku.</p>{% endif %}
+  </div>
+</section>

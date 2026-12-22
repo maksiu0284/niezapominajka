@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, change_rows with context %}
+{% block title %}Historia zmian: {{ title }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/m/{{ module }}">{{ meta.label }}</a><span>/</span><a href="/m/{{ module }}/{{ obj.id }}">{{ title }}</a></div>
+<div class="page-head"><div><h1>Historia zmian</h1><p class="sub">{{ title }} · wpisów: {{ total }}</p></div></div>
+<div class="card card-pad"><ul class="changes">{{ change_rows(rows) }}{% if not rows %}<li class="muted">Brak wpisów.</li>{% endif %}</ul></div>
+{% if pages > 1 %}<nav class="pager">{% if page > 1 %}<a class="btn btn-sm" href="?strona={{ page - 1 }}">{{ icon("back") }}Nowsze</a>{% endif %}<span class="small muted">Strona {{ page }} z {{ pages }}</span>{% if page < pages %}<a class="btn btn-sm" href="?strona={{ page + 1 }}">Starsze</a>{% endif %}</nav>{% endif %}
+{% endblock %}
