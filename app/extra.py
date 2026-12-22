@@ -1,10 +1,10 @@
 """Niezapominajka – strony dodatkowe: pomoc, o programie, powiadomienia automatyczne, dostęp zdalny,
 logowanie dwuetapowe, kalendarz i import z Excela."""
 import json
+import re
 import secrets
 import shutil
 import subprocess
-from pathlib import Path
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
@@ -34,14 +34,14 @@ def _optional_ctx(request):
 @app.get("/pomoc", response_class=HTMLResponse)
 def help_page(request: Request):
     c = _optional_ctx(request)
-    return render(request, "help.html", c, lan=f"http://{svc.lan_address()}:{config.PORT}")
+    return render(request, "help.html", c, lan=svc.lan_url())
 
 
 @app.get("/o-programie", response_class=HTMLResponse)
 def about_page(request: Request):
     c = _optional_ctx(request)
     return render(request, "about.html", c, third_party=config.THIRD_PARTY, license_name=config.LICENSE_NAME,
-                  lan=f"http://{svc.lan_address()}:{config.PORT}", data_dir=str(config.DATA_DIR) if c and c.is_owner else None)
+                  lan=svc.lan_url(), data_dir=str(config.DATA_DIR) if c and c.is_owner else None)
 
 
 def _license_text():
@@ -60,6 +60,10 @@ def license_page():
 #  LOGOWANIE DWUETAPOWE (profil)
 # ======================================================================
 
+def _totp_uri(c, secret):
+    return totp.provisioning_uri(secret, c.user["username"], f"{config.APP_NAME} {c.settings.get('company_name') or ''}".strip())
+
+
 @app.get("/profil/2fa", response_class=HTMLResponse)
 def twofa_page(request: Request, wymagane: int = 0):
     c = ctx(request)
@@ -68,7 +72,7 @@ def twofa_page(request: Request, wymagane: int = 0):
     if enabled_globally and not c.user["totp_enabled"]:
         secret = request.session.get("totp_setup") or totp.new_secret()
         request.session["totp_setup"] = secret
-        uri = totp.provisioning_uri(secret, c.user["username"], f"{config.APP_NAME} {c.settings.get('company_name') or ''}".strip())
+        uri = _totp_uri(c, secret)
         setup = {"secret": totp.pretty(secret), "qr": totp.qr_svg(uri), "uri": uri}
     return render(request, "twofa.html", c, setup=setup, required=bool(wymagane) or c.is_owner,
                   enabled_globally=enabled_globally, errors=[])
@@ -83,7 +87,7 @@ async def twofa_enable(request: Request):
         return go("/profil/2fa")
     counter = totp.verify(secret, form.get("code"))
     if counter is None:
-        uri = totp.provisioning_uri(secret, c.user["username"], config.APP_NAME)
+        uri = _totp_uri(c, secret)
         return render(request, "twofa.html", c, setup={"secret": totp.pretty(secret), "qr": totp.qr_svg(uri), "uri": uri},
                       required=c.is_owner, enabled_globally=True,
                       errors=["Kod się nie zgadza. Wpisz aktualny 6-cyfrowy kod z aplikacji."])
@@ -341,7 +345,8 @@ async def notify_run_now(request: Request):
     if stats.get("skipped"):
         flash(request, stats["skipped"], "warn")
     else:
-        flash(request, f"Wysyłka zakończona: wysłano {stats['sent']}, błędów {stats['errors']}.",
+        flash(request, f"Wysyłka zakończona: wysłano {stats['sent']}, błędów {stats['errors']}."
+              + (f" Pominięto zestawienia już dziś wysłane: {stats['repeated']}." if stats["repeated"] else ""),
               "ok" if not stats["errors"] else "warn")
     return go("/panel/powiadomienia#dziennik")
 
@@ -381,7 +386,7 @@ def remote_page(request: Request):
     c = ctx(request)
     c.require_owner()
     return render(request, "panel/remote.html", c, modes=config.REMOTE_MODES, st=_remote_status(), errors=[],
-                  port=config.PORT, lan=f"http://{svc.lan_address()}:{config.PORT}", output=None)
+                  port=config.PORT, lan=svc.lan_url(), output=None)
 
 
 @app.post("/panel/dostep-zdalny")
@@ -398,13 +403,14 @@ async def remote_save(request: Request):
         errors.append("Adres publiczny musi zaczynać się od https://")
     if bool(cert) != bool(key):
         errors.append("Podaj oba pliki: certyfikat i klucz – albo żaden.")
-    for p in (cert, key):
-        if p and not Path(p).exists():
-            errors.append(f"Nie znaleziono pliku: {p}")
+    if cert and key:
+        problem = svc.tls_files({"https_cert": cert, "https_key": key})[2]
+        if problem:
+            errors.append(problem)
     if errors:
         c.settings.update(remote_mode=mode, public_url=url, https_cert=cert, https_key=key)
         return render(request, "panel/remote.html", c, modes=config.REMOTE_MODES, st=_remote_status(), errors=errors,
-                      port=config.PORT, lan=f"http://{svc.lan_address()}:{config.PORT}", output=None)
+                      port=config.PORT, lan=svc.lan_url(), output=None)
     restart = (cert, key) != (c.settings.get("https_cert") or "", c.settings.get("https_key") or "")
     for k, v in {"remote_mode": mode, "public_url": url, "https_cert": cert, "https_key": key}.items():
         db.set_setting(k, v)
@@ -419,6 +425,21 @@ async def remote_save(request: Request):
     return go("/panel/dostep-zdalny")
 
 
+def _ts_serves_us(ts):
+    """Czy adres HTTPS (443) w Tailscale prowadzi do tego programu. None = brak udostępnienia na 443."""
+    code, out = _run([ts, "serve", "status", "--json"])
+    try:
+        web = (json.loads(out) if code == 0 else {}).get("Web") or {}
+    except (ValueError, AttributeError):
+        return None
+    targets = [h.get("Proxy") or "" for name, w in web.items() if str(name).endswith(":443")
+               for h in ((w or {}).get("Handlers") or {}).values()]
+    if not targets:
+        return None
+    ours = re.compile(rf"^(https?(\+insecure)?://)?(127\.0\.0\.1|localhost):{config.PORT}/?$")
+    return all(ours.match(t) for t in targets)
+
+
 @app.post("/panel/dostep-zdalny/tailscale")
 async def remote_tailscale(request: Request):
     c = ctx(request)
@@ -430,9 +451,19 @@ async def remote_tailscale(request: Request):
         return go("/panel/dostep-zdalny")
     action = form.get("action")
     if action == "on":
-        code, out = _run([ts, "serve", "--bg", f"http://127.0.0.1:{config.PORT}"], timeout=30)
+        # Własny certyfikat programu jest na inną nazwę niż 127.0.0.1, dlatego Tailscale go tu nie sprawdza.
+        scheme = "https+insecure" if svc.RUN["scheme"] == "https" else "http"
+        code, out = _run([ts, "serve", "--bg", f"{scheme}://127.0.0.1:{config.PORT}"], timeout=30)
     else:
-        code, out = _run([ts, "serve", "reset"], timeout=30)
+        # Wyłączamy tylko własne udostępnienie; „reset” usunąłby też inne usługi tego komputera.
+        ours = _ts_serves_us(ts)
+        if ours:
+            code, out = _run([ts, "serve", "--https=443", "off"], timeout=30)
+        elif ours is None:
+            code, out = 0, "Niezapominajka nie jest teraz udostępniana przez Tailscale."
+        else:
+            code, out = 1, ("Adres HTTPS w Tailscale prowadzi do innego programu albo do kilku naraz, więc nic nie zmieniono. "
+                            "Sprawdź poleceniem: tailscale serve status")
     c.audit("remote", None, "dostęp zdalny", None, f"Tailscale serve {'włączenie' if action == 'on' else 'wyłączenie'}: kod {code}")
     st = _remote_status()
     if code == 0 and action == "on" and st.get("ts_name"):
@@ -440,7 +471,7 @@ async def remote_tailscale(request: Request):
         db.set_setting("public_url", f"https://{st['ts_name']}")
     c.settings = db.get_settings()
     return render(request, "panel/remote.html", c, modes=config.REMOTE_MODES, st=st, errors=[],
-                  port=config.PORT, lan=f"http://{svc.lan_address()}:{config.PORT}",
+                  port=config.PORT, lan=svc.lan_url(),
                   output={"ok": code == 0, "text": out.strip() or ("Gotowe." if code == 0 else "Brak odpowiedzi.")})
 
 
@@ -541,6 +572,8 @@ async def import_upload(request: Request):
     if plan:
         preview = {k: len(plan[k]) for k in ("employees", "vehicles", "machines", "terms")}
         preview["categories"] = len(plan["new_categories"])
+        preview["skipped"], preview["same_name"] = plan["skipped"], plan["same_name"]
+        preview["nothing"] = not any(preview[k] for k in ("employees", "vehicles", "machines", "terms"))
         preview["sample_terms"] = plan["terms"][:15]
         preview["filename"] = up.filename
     return render(request, "panel/import.html", c, preview=preview, errors=errors, warnings=warnings, token=token,
@@ -560,19 +593,28 @@ async def import_confirm(request: Request):
     if not path.exists():
         flash(request, "Plik importu wygasł. Wgraj go ponownie.", "warn")
         return go("/panel/import")
-    plan, errors, _ = importer.parse(path.read_bytes())
+    add_rows = {int_or_none(v) for v in form.getlist("dodaj")}
+    plan, errors, _ = importer.parse(path.read_bytes(), add_rows)
     if errors:
-        flash(request, "Dane w programie zmieniły się od podglądu. Sprawdź plik ponownie.", "error")
+        sheet, row, msg = errors[0]
+        flash(request, f"Nic nie zapisano. {sheet}{f', wiersz {row}' if row else ''}: {msg} Popraw plik i wgraj go ponownie.", "error")
+        return go("/panel/import")
+    if not any(plan[k] for k in ("employees", "vehicles", "machines", "terms")):
+        flash(request, "Nic nie zapisano: wszystko z tego pliku jest już w programie.", "warn")
         return go("/panel/import")
     try:
         svc.create_backup("przed-importem")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"Kopia przed importem nie powiodła się: {exc}")
+        flash(request, "Import przerwano, nic nie zapisano: nie udało się zrobić kopii zapasowej. "
+                       "Sprawdź wolne miejsce na dysku i uprawnienia do folderu kopii.", "error")
+        return go("/panel/import")
     counts = importer.apply(plan, c.user["id"])
     path.unlink(missing_ok=True)
     request.session.pop("import_token", None)
     desc = (f"Import z Excela: pracownicy {counts['employees']}, pojazdy {counts['vehicles']}, maszyny {counts['machines']}, "
-            f"terminy {counts['terms']}, nowe rodzaje spraw {counts['categories']}")
+            f"terminy {counts['terms']}, nowe rodzaje spraw {counts['categories']}"
+            + (f", pominięto {sum(plan['skipped'].values())}" if any(plan["skipped"].values()) else ""))
     c.audit("import", None, "import", None, desc, None, counts)
     flash(request, desc + ". Przed importem program zrobił kopię zapasową.")
     return go("/")

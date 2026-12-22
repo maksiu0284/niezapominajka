@@ -20,10 +20,10 @@ Gotowe pliki są na stronie [Releases](https://github.com/maksiu0284/niezapomina
 
 | Plik | Dla kogo |
 |---|---|
-| `Niezapominajka-1.1.1-instalator.exe` | Windows 10/11, zalecany. Dodaje skrót, autostart i regułę zapory |
-| `Niezapominajka-1.1.1-przenosna.exe` | Windows bez instalacji, np. do testów albo na pendrive |
-| `Niezapominajka-1.1.1-x86_64.AppImage` | Linux z pulpitem (Ubuntu, Debian, Mint, Fedora) |
-| `niezapominajka-1.1.1-linux-serwer.tar.gz` | Linux bez pulpitu: serwer z usługą systemd |
+| `Niezapominajka-1.1.2-instalator.exe` | Windows 10/11, zalecany. Dodaje skrót, autostart i regułę zapory |
+| `Niezapominajka-1.1.2-przenosna.exe` | Windows bez instalacji, np. do testów albo na pendrive |
+| `Niezapominajka-1.1.2-x86_64.AppImage` | Linux z pulpitem (Ubuntu, Debian, Mint, Fedora) |
+| `niezapominajka-1.1.2-linux-serwer.tar.gz` | Linux bez pulpitu: serwer z usługą systemd |
 | kod źródłowy | dowolny system z Pythonem 3.10 lub nowszym |
 
 Pliki exe nie mają podpisu cyfrowego. Przy pierwszym uruchomieniu Windows SmartScreen może pokazać ostrzeżenie „System Windows ochronił ten komputer”. Kliknij wtedy „Więcej informacji”, a potem „Uruchom mimo to”.
@@ -32,13 +32,13 @@ Pliki exe nie mają podpisu cyfrowego. Przy pierwszym uruchomieniu Windows Smart
 
 ### Windows – instalator
 
-1. Uruchom `Niezapominajka-1.1.1-instalator.exe`. Instalator wymaga uprawnień administratora.
+1. Uruchom `Niezapominajka-1.1.2-instalator.exe`. Instalator wymaga uprawnień administratora.
 2. Zaznacz opcje:
    - skrót na pulpicie;
    - uruchamianie po zalogowaniu (zalecane na komputerze-serwerze);
    - zgoda zapory, żeby telefony mogły się połączyć.
 3. Po instalacji program działa w tle. Jego ikona jest w zasobniku obok zegara. Menu ikony ma pozycje:
-   - Otwórz;
+   - Otwórz Niezapominajkę;
    - Adres dla telefonu;
    - Folder danych;
    - Pomoc;
@@ -48,13 +48,13 @@ Program instaluje się w `C:\Program Files\Niezapominajka`, a dane trzyma w `C:\
 
 ### Windows – wersja przenośna
 
-Skopiuj `Niezapominajka-1.1.1-przenosna.exe` do wybranego folderu, np. `C:\Niezapominajka`, i uruchom. Dane powstaną w podfolderze `dane` obok pliku. Jeśli telefony mają się łączyć, dodaj ręcznie regułę zapory (zob. „Zapora sieciowa”).
+Skopiuj `Niezapominajka-1.1.2-przenosna.exe` do wybranego folderu, np. `C:\Niezapominajka`, i uruchom. Dane powstaną w podfolderze `dane` obok pliku. Jeśli telefony mają się łączyć, dodaj ręcznie regułę zapory (zob. „Zapora sieciowa”).
 
 ### Linux – AppImage
 
 ```bash
-chmod +x Niezapominajka-1.1.1-x86_64.AppImage
-./Niezapominajka-1.1.1-x86_64.AppImage
+chmod +x Niezapominajka-1.1.2-x86_64.AppImage
+./Niezapominajka-1.1.2-x86_64.AppImage
 ```
 
 Otworzy się małe okno z adresem programu i przyciskami, a w przeglądarce otworzy się Niezapominajka. Zamknięcie okna zatrzymuje program. Dane są w `~/.local/share/niezapominajka`.
@@ -62,7 +62,7 @@ Otworzy się małe okno z adresem programu i przyciskami, a w przeglądarce otwo
 Jeśli system zgłasza brak FUSE, zainstaluj `libfuse2` (Ubuntu 22.04: `sudo apt install libfuse2`; Ubuntu 24.04 i nowsze: `sudo apt install libfuse2t64`). Możesz też uruchomić program bez FUSE:
 
 ```bash
-./Niezapominajka-1.1.1-x86_64.AppImage --appimage-extract-and-run
+./Niezapominajka-1.1.2-x86_64.AppImage --appimage-extract-and-run
 ```
 
 ### Linux – serwer (bez pulpitu)
@@ -70,8 +70,8 @@ Jeśli system zgłasza brak FUSE, zainstaluj `libfuse2` (Ubuntu 22.04: `sudo apt
 Paczka zawiera własnego Pythona, więc niczego nie trzeba doinstalowywać.
 
 ```bash
-tar -xzf niezapominajka-1.1.1-linux-serwer.tar.gz
-cd niezapominajka-1.1.1-linux-serwer
+tar -xzf niezapominajka-1.1.2-linux-serwer.tar.gz
+cd niezapominajka-1.1.2-linux-serwer
 sudo ./install.sh            # albo: sudo ./install.sh --port 8080
 ```
 
@@ -82,7 +82,7 @@ Skrypt instaluje program w `/opt/niezapominajka`, a dane trzyma w `/var/lib/niez
 | stan | `systemctl status niezapominajka` |
 | dziennik | `journalctl -u niezapominajka -f` |
 | restart | `sudo systemctl restart niezapominajka` |
-| aktualizacja | rozpakuj nowszą paczkę i uruchom jej `sudo ./install.sh` (dane zostają) |
+| aktualizacja | rozpakuj nowszą paczkę i uruchom jej `sudo ./install.sh` (dane i port zostają) |
 | odinstalowanie | `sudo /opt/niezapominajka/uninstall.sh` (dane zostają; `--usun-dane` usuwa także dane) |
 
 ### Ze źródeł
@@ -233,7 +233,7 @@ Zgubiony telefon:
 
 ## Kalendarz w telefonie (ICS)
 
-W profilu znajdziesz prywatny adres kalendarza. Dodaj go jako subskrypcję w Kalendarzu Google, Outlooku albo w iPhone (Ustawienia → Kalendarz → Konta → Dodaj subskrypcję). Kalendarz pokazuje terminy, które użytkownik może oglądać. Telefon sam pobiera zmiany, zwykle co kilka godzin. Gdy adres wycieknie, naciśnij „Nowy adres”. Na Pulpicie przycisk „Kalendarz” pobiera jednorazowy plik `.ics`.
+W profilu znajdziesz prywatny adres kalendarza. Dodaj go jako subskrypcję w Kalendarzu Google, Outlooku albo w iPhone (Ustawienia → Kalendarz → Konta → Dodaj subskrypcję). Kalendarz pokazuje terminy, które użytkownik może oglądać. Telefon sam pobiera zmiany, zwykle co kilka godzin. Gdy adres wycieknie, naciśnij „Nowy adres”. Kalendarz Google pobiera dane z internetu, a nie z telefonu, więc może nie otworzyć adresu z sieci firmowej ani z Tailscale. Wtedy zaimportuj jednorazowy plik `.ics` (bez późniejszych aktualizacji). Na Pulpicie przycisk „Kalendarz” pobiera jednorazowy plik `.ics`.
 
 Do subskrypcji spoza sieci firmowej potrzebny jest dostęp zdalny, np. przez Tailscale na tym samym telefonie.
 
@@ -241,12 +241,18 @@ Do subskrypcji spoza sieci firmowej potrzebny jest dostęp zdalny, np. przez Tai
 
 1. Pobierz wzór `niezapominajka-wzor-importu.xlsx`. Ma arkusze Instrukcja, Pracownicy, Pojazdy, Maszyny i Terminy.
 2. Uzupełnij go i wczytaj.
-3. Program pokaże podgląd: co doda, co pominie (np. duplikaty) i jakie są błędy.
-4. Dopiero „Zatwierdź import” zapisuje dane. Przed zapisem program sam robi kopię zapasową.
+3. Program pokaże podgląd: co doda, co pominie i jakie są błędy.
+4. Dopiero „Zatwierdź import” zapisuje dane. Przed zapisem program sam robi kopię zapasową. Gdy kopia się nie uda, import zostaje przerwany.
+
+Osoby, rejestracje i numery inwentarzowe, które już są w programie, są pomijane. Import nie zmienia danych ich kart, a terminy z pliku dopisuje do nich. Takie same otwarte terminy nie są dodawane drugi raz. Jeśli w pliku jest inna osoba o tym samym imieniu i nazwisku, zaznacz ją w podglądzie jako nową. Terminy tej osoby z pliku trafią wtedy do nowej karty.
 
 ## Aktualizacje
 
-Program raz dziennie sprawdza na GitHubie, czy jest nowsza wersja, i pokazuje właścicielom pasek z linkiem. Sprawdzanie wyłączysz w Panelu właściciela → Ustawienia → Bezpieczeństwo i aktualizacje. Program wysyła tylko zapytanie o numer wersji, bez danych firmy. Aktualizacja polega na zainstalowaniu nowszej wersji na starą. Dane zostają. Gdy nowa wersja zmienia budowę bazy, program najpierw sam tworzy kopię zapasową, np. z dopiskiem „przed-1.1.1”.
+Sprawdzanie aktualizacji jest domyślnie wyłączone. Włączysz je w Panelu właściciela → Ustawienia → Bezpieczeństwo i aktualizacje. Program raz dziennie sprawdza wtedy na GitHubie, czy jest nowsza wersja, i pokazuje właścicielom pasek z linkiem. Wysyła tylko zapytanie o numer wersji, bez danych firmy.
+
+Aktualizacja polega na zainstalowaniu nowszej wersji na starą. Dane zostają. Gdy nowa wersja zmienia budowę bazy, program najpierw sam tworzy kopię zapasową, np. z dopiskiem „przed-1.1.2”. Po zainstalowaniu innej wersji wszyscy logują się ponownie.
+
+Nie instaluj starszej wersji na nowszej. Od wersji 1.1.2 program nie otworzy bazy z nowszej wersji i niczego w niej nie zmieni, tylko pokaże komunikat.
 
 ## Dane programu i kopie zapasowe
 
@@ -269,14 +275,15 @@ Gdzie jest folder danych:
 
 Program robi kopię raz na dobę. Właściciel może też zrobić i pobrać kopię w Panelu właściciela → Kopie zapasowe. Co jakiś czas skopiuj pliki z `kopie/` na inny nośnik.
 
-**Uwaga:** baza zawiera hasło do poczty, token SMSAPI i hasło bramki SMS. Kopie zapasowe zawierają je również. Trzymaj kopie w bezpiecznym miejscu i nie wysyłaj ich nikomu.
+**Uwaga:** baza zawiera hasło do poczty, token SMSAPI i hasło bramki SMS. Kopie zapasowe zawierają je również. Kopie z wersji 1.1.2 i nowszych nie zawierają sesji zalogowanych osób. Trzymaj kopie w bezpiecznym miejscu i nie wysyłaj ich nikomu.
 
 **Przywracanie kopii:**
 
 1. Zatrzymaj program.
 2. Przenieś obecny folder danych w bezpieczne miejsce.
 3. Utwórz pusty folder danych i rozpakuj do niego ZIP. Pojawią się `niezapominajka.db` i `zalaczniki/`. Po przywróceniu wszyscy logują się ponownie.
-4. Uruchom program.
+4. Na serwerze Linux oddaj pliki użytkownikowi programu, inaczej program ich nie otworzy: `sudo chown -R niezapominajka:niezapominajka /var/lib/niezapominajka`.
+5. Uruchom program (na serwerze: `sudo systemctl start niezapominajka`).
 
 ## Zapora sieciowa
 

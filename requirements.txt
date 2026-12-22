@@ -1,4 +1,4 @@
-# Niezapominajka – zależności z przypiętymi wersjami (sprawdzone z wersją 1.1.1).
+# Niezapominajka – zależności z przypiętymi wersjami (sprawdzone z wersją 1.1.2).
 # Aktualizuj świadomie: zmień numer, uruchom testy, dopiero potem wydanie.
 fastapi==0.162.0
 starlette==1.10.0

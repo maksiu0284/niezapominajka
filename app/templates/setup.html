@@ -16,10 +16,10 @@
     <input type="text" name="company_name" id="company_name" value="{{ data.company_name or '' }}" required autofocus></div>
   <div class="form-grid">
     <div class="field"><label for="remind_days">Przypominaj na ile dni przed terminem</label>
-      <input type="number" name="remind_days" id="remind_days" min="1" max="365" value="{{ data.remind_days or 30 }}" required>
+      <input type="number" name="remind_days" id="remind_days" min="1" max="365" value="{{ data.remind_days if data.remind_days is defined else 30 }}" required>
       <span class="hint">Termin pojawi się jako „wkrótce”.</span></div>
     <div class="field"><label for="urgent_days">Oznacz jako pilne na ile dni przed</label>
-      <input type="number" name="urgent_days" id="urgent_days" min="0" max="365" value="{{ data.urgent_days if data.urgent_days is not none else 7 }}" required>
+      <input type="number" name="urgent_days" id="urgent_days" min="0" max="365" value="{{ data.urgent_days if data.urgent_days is defined else 7 }}" required>
       <span class="hint">Wszystko można zmienić później w ustawieniach.</span></div>
   </div>
   <div class="form-actions"><span class="spacer"></span><button class="btn btn-primary" type="submit">Dalej</button></div>

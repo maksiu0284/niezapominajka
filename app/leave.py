@@ -153,47 +153,56 @@ def audit_view(r):
 
 # ---------- LICZNIKI ----------
 
+def balances(carry_first=True, employee_id=None):
+    """Liczniki wszystkich pracowników (albo jednego) z dwóch zapytań. Zwraca funkcję (pracownik, rok) → liczniki."""
+    limit_kinds = [k for k, v in config.LEAVE_KINDS.items() if v["limit"]]
+    where, params = (" WHERE employee_id=?", [employee_id]) if employee_id is not None else ("", [])
+    limits, counts, used = {}, {}, {}
+    for r in db.query("SELECT * FROM leave_limits" + where, params):
+        limits.setdefault(r["employee_id"], {})[r["year"]] = r
+    for r in db.query("SELECT d.employee_id, substr(d.day,1,4) y, l.kind, d.day>? AS planned, COUNT(*) n "
+                      "FROM leave_days d JOIN leaves l ON l.id=d.leave_id" + where.replace("employee_id", "d.employee_id")
+                      + " GROUP BY d.employee_id, y, l.kind, planned", [date.today().isoformat()] + params):
+        key = (r["employee_id"], int(r["y"]))
+        counts.setdefault(key, {})[(r["kind"], r["planned"])] = r["n"]
+        if r["kind"] in limit_kinds:
+            used[key] = used.get(key, 0) + r["n"]
+
+    def calc(emp, year):
+        rows, cnt = limits.get(emp, {}), counts.get((emp, year), {})
+        # Zaległe dni: od pierwszego roku z limitem przenosimy niewykorzystaną resztę na kolejne lata.
+        auto = 0
+        if rows:
+            for y in range(min(rows), year):
+                row = rows.get(y) or {}
+                carry = row.get("carry_over") if row.get("carry_over") is not None else auto
+                auto = max(0, carry + (row.get("days") or 0) - used.get((emp, y), 0))
+        row = rows.get(year)
+        manual = bool(row) and row["carry_over"] is not None
+        carry = row["carry_over"] if manual else auto
+        days = row["days"] if row else 0
+        od_limit = row["on_demand"] if row else 0
+        taken = sum(cnt.get((k, 0), 0) for k in limit_kinds)
+        planned = sum(cnt.get((k, 1), 0) for k in limit_kinds)
+        od_used = cnt.get(("na_zadanie", 0), 0) + cnt.get(("na_zadanie", 1), 0)
+        total_used = taken + planned
+        carry_used = min(total_used, carry) if carry_first else min(max(0, total_used - days), carry)
+        left = days + carry - total_used
+        return {
+            "year": year, "is_set": bool(row), "days": days, "carry": carry, "carry_auto": auto, "carry_manual": manual,
+            "total": days + carry, "used": taken, "planned": planned, "left": left,
+            "carry_left": carry - carry_used, "current_left": days - (total_used - carry_used),
+            "on_demand": od_limit, "on_demand_used": od_used,
+            # Dni na żądanie są częścią puli, więc nie może ich zostać więcej niż dni ogółem.
+            "on_demand_left": max(0, min(od_limit - od_used, left)), "on_demand_over": od_used > od_limit,
+            "other": {k: cnt.get((k, 0), 0) + cnt.get((k, 1), 0) for k, v in config.LEAVE_KINDS.items() if not v["limit"]},
+        }
+    return calc
+
+
 def balance(employee_id, year, carry_first=True):
     """Liczniki urlopu pracownika w danym roku."""
-    limits = {r["year"]: r for r in db.query("SELECT * FROM leave_limits WHERE employee_id=?", (employee_id,))}
-    limit_kinds = [k for k, v in config.LEAVE_KINDS.items() if v["limit"]]
-    used = {int(r["y"]): r["n"] for r in db.query(
-        "SELECT substr(d.day,1,4) y, COUNT(*) n FROM leave_days d JOIN leaves l ON l.id=d.leave_id "
-        f"WHERE d.employee_id=? AND l.kind IN ({','.join('?' * len(limit_kinds))}) GROUP BY y",
-        [employee_id] + limit_kinds)}
-    # Zaległe dni: od pierwszego roku z limitem przenosimy niewykorzystaną resztę na kolejne lata.
-    auto = 0
-    if limits:
-        for y in range(min(limits), year):
-            row = limits.get(y) or {}
-            carry = row.get("carry_over") if row.get("carry_over") is not None else auto
-            auto = max(0, carry + (row.get("days") or 0) - used.get(y, 0))
-    row = limits.get(year)
-    manual = bool(row) and row["carry_over"] is not None
-    carry = row["carry_over"] if manual else auto
-    days = row["days"] if row else 0
-    od_limit = row["on_demand"] if row else 0
-
-    today = date.today().isoformat()
-    cnt = {(r["kind"], r["planned"]): r["n"] for r in db.query(
-        "SELECT l.kind, d.day>? AS planned, COUNT(*) n FROM leave_days d JOIN leaves l ON l.id=d.leave_id "
-        "WHERE d.employee_id=? AND d.day BETWEEN ? AND ? GROUP BY l.kind, planned",
-        (today, employee_id, f"{year}-01-01", f"{year}-12-31"))}
-    taken = sum(cnt.get((k, 0), 0) for k in limit_kinds)
-    planned = sum(cnt.get((k, 1), 0) for k in limit_kinds)
-    od_used = cnt.get(("na_zadanie", 0), 0) + cnt.get(("na_zadanie", 1), 0)
-    total_used = taken + planned
-    carry_used = min(total_used, carry) if carry_first else min(max(0, total_used - days), carry)
-    left = days + carry - total_used
-    return {
-        "year": year, "is_set": bool(row), "days": days, "carry": carry, "carry_auto": auto, "carry_manual": manual,
-        "total": days + carry, "used": taken, "planned": planned, "left": left,
-        "carry_left": carry - carry_used, "current_left": days - (total_used - carry_used),
-        "on_demand": od_limit, "on_demand_used": od_used,
-        # Dni na żądanie są częścią puli, więc nie może ich zostać więcej niż dni ogółem.
-        "on_demand_left": max(0, min(od_limit - od_used, left)), "on_demand_over": od_used > od_limit,
-        "other": {k: cnt.get((k, 0), 0) + cnt.get((k, 1), 0) for k, v in config.LEAVE_KINDS.items() if not v["limit"]},
-    }
+    return balances(carry_first, employee_id)(employee_id, year)
 
 
 def carry_first(settings):

@@ -75,6 +75,9 @@
       {% if is_owner and update_available(settings) %}
       <div class="notice no-print">{{ icon("download") }}<span class="grow">Dostępna jest nowa wersja {{ APP_NAME }} {{ settings.update_latest }} (masz {{ APP_VERSION }}).</span><a class="btn btn-sm" href="{{ settings.update_url or HOMEPAGE }}" target="_blank" rel="noopener">Pobierz</a></div>
       {% endif %}
+      {% if is_owner and settings.https_cert and https_problem() %}
+      <div class="notice notice-warn no-print">{{ icon("alert") }}<span class="grow">HTTPS nie działa, program uruchomiono po zwykłym HTTP. {{ https_problem() }}</span><a class="btn btn-sm" href="/panel/dostep-zdalny">Dostęp zdalny</a></div>
+      {% endif %}
       {% if flashes %}
       <div class="flashes" role="status">
         {% for kind, msg in flashes %}

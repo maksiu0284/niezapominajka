@@ -15,7 +15,7 @@
       <li>W arkuszu Terminy wskaż obiekt: pracownika (imię i nazwisko), pojazd (numer rejestracyjny), maszynę (nazwa lub numer) albo zostaw puste dla spraw firmy.</li>
       <li>Wgraj plik. Program pokaże podgląd i ewentualne błędy. Nic nie zostanie zapisane przed zatwierdzeniem.</li>
     </ol>
-    <p class="xs muted">Istniejące rekordy (ten sam pracownik, rejestracja, numer maszyny) nie są dublowane – terminy są dopisywane do nich.</p>
+    <p class="xs muted">Osoby, rejestracje i numery inwentarzowe, które już są w programie, zostaną pominięte. Ich dane się nie zmienią, a terminy z pliku trafią do istniejących kart.</p>
   </div>
   <form method="post" action="/panel/import" enctype="multipart/form-data" class="card card-pad form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -34,10 +34,16 @@
   {% if errors %}<div class="errors" role="alert"><strong>Plik zawiera błędy – nic nie zostanie zapisane:</strong>
     <ul>{% for sheet, row, msg in errors[:50] %}<li>{{ sheet }}{% if row %}, wiersz {{ row }}{% endif %}: {{ msg }}</li>{% endfor %}</ul></div>{% endif %}
   <div class="grid grid-3">
-    <div class="card card-pad"><p class="muted small">Pracownicy w pliku</p><p class="big">{{ preview.employees }}</p></div>
-    <div class="card card-pad"><p class="muted small">Pojazdy / maszyny w pliku</p><p class="big">{{ preview.vehicles }} / {{ preview.machines }}</p></div>
-    <div class="card card-pad"><p class="muted small">Terminy / nowe rodzaje spraw</p><p class="big">{{ preview.terms }} / {{ preview.categories }}</p></div>
+    <div class="card card-pad"><p class="muted small">Pracownicy do dodania</p><p class="big">{{ preview.employees }}</p></div>
+    <div class="card card-pad"><p class="muted small">Pojazdy / maszyny do dodania</p><p class="big">{{ preview.vehicles }} / {{ preview.machines }}</p></div>
+    <div class="card card-pad"><p class="muted small">Terminy / rodzaje spraw do dodania</p><p class="big">{{ preview.terms }} / {{ preview.categories }}</p></div>
   </div>
+  {% set s = preview.skipped %}
+  {% if s.values()|sum %}<p class="small"><strong>Pominięte, bo już są w programie albo powtarzają się w pliku:</strong> pracownicy {{ s.employees }}, pojazdy {{ s.vehicles }}, maszyny {{ s.machines }}, terminy {{ s.terms }}.</p>{% endif %}
+  {% if preview.same_name %}<fieldset class="recur-box stack" style="border:0;margin:0"><legend class="sr-only">Osoby o tym samym imieniu i nazwisku</legend>
+    <p class="small"><strong>To samo imię i nazwisko.</strong> Te wiersze pomijamy, a terminy dopisujemy do istniejącej osoby. Zaznacz tylko wtedy, gdy to ktoś inny – wtedy terminy z pliku trafią do nowej osoby.</p>
+    {% for p in preview.same_name %}<label class="check"><input type="checkbox" name="dodaj" value="{{ p.row }}" form="import-ok" {{ 'disabled' if not token }}> <span>Dodaj jako nową osobę: <strong>{{ p.name }}</strong> <span class="muted">(wiersz {{ p.row }}, jest już {{ p.where }})</span></span></label>{% endfor %}</fieldset>{% endif %}
+  {% if preview.nothing and not errors %}<p class="small">Nie ma nic nowego do zapisania{{ ", chyba że zaznaczysz osobę powyżej" if preview.same_name }}.</p>{% endif %}
   {% if warnings %}<div class="notice">{{ icon("info") }}<div class="grow small"><strong>Uwagi:</strong><ul>{% for sheet, row, msg in warnings[:30] %}<li>{{ sheet }}{% if row %}, wiersz {{ row }}{% endif %}: {{ msg }}</li>{% endfor %}</ul></div></div>{% endif %}
   {% if preview.sample_terms %}
   <div class="table-wrap"><table class="table resp">
@@ -48,8 +54,8 @@
   {% endif %}
   <div class="form-actions">
     <a class="btn" href="/panel/import">{{ icon("x") }}Anuluj</a><span class="spacer"></span>
-    {% if token %}
-    <form method="post" action="/panel/import/zatwierdz"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ token }}">
+    {% if token and (not preview.nothing or preview.same_name) %}
+    <form method="post" id="import-ok" action="/panel/import/zatwierdz"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ token }}">
       <button class="btn btn-primary" type="submit">{{ icon("check") }}Zatwierdź import</button></form>
     {% endif %}
   </div>

@@ -1,5 +1,46 @@
 # Zmiany
 
+## 1.1.2 – 2026-12-22
+
+Poprawki błędów, bezpieczeństwa i szybkości. Dane z 1.0.x i 1.1.x zostają. Przed zmianą bazy program sam tworzy kopię z dopiskiem „przed-1.1.2” (Panel → Kopie zapasowe). Po aktualizacji wszyscy logują się ponownie.
+
+### Logowanie i bezpieczeństwo
+
+- Po zainstalowaniu innej wersji program wymaga ponownego zalogowania. Zwykły restart nie wylogowuje.
+- Kopie zapasowe nie zawierają sesji zalogowanych osób. Przerwana kopia nie zostawia niepełnego pliku ZIP.
+- Usunięcie konta od razu kończy jego sesje.
+- Starsza wersja programu nie otworzy bazy z nowszej wersji i niczego w niej nie zmieni. Działa to od 1.1.2.
+
+### Import z Excela
+
+- Osoby, pojazdy i maszyny, które już są w programie, są pomijane, a terminy z pliku trafiają do istniejących kart. Powtórny import nie dubluje terminów.
+- Inną osobę o tym samym imieniu i nazwisku można zaznaczyć w podglądzie jako nową.
+- Gdy kopia przed importem się nie uda, import zostaje przerwany.
+- Program odrzuca nieprawidłowe liczby i pętle przełożonych.
+
+### Powiadomienia i dostęp zdalny
+
+- Zestawienie dzienne nie wychodzi drugi raz tego samego dnia po „Wyślij teraz” ani po restarcie.
+- „Kopiuj” zapisuje się w dzienniku zdarzeń.
+- Adres programu w wiadomościach i na ekranach pokazuje https, gdy działa certyfikat.
+- Pliki certyfikatu są sprawdzane przy zapisie. Gdy HTTPS nie działa, właściciel widzi ostrzeżenie.
+- Wyłączenie Tailscale w panelu nie usuwa innych usług udostępnionych na tym komputerze.
+
+### Karty, terminy i urlopy
+
+- Przełożeni nie mogą tworzyć pętli.
+- Pytanie przed usunięciem karty podaje liczbę wszystkich terminów i wpisów historii.
+- Kreator zapisuje próg „pilne” równy 0, zamiast zmieniać go na 7.
+- Przycisk CSV w Urlopach. Legenda pokazuje zwolnienie lekarskie tylko osobom, które mogą je widzieć.
+- Dziennik zdarzeń używa polskich nazw pól i wartości, także w eksporcie.
+- Strony urlopów, terminów i historii otwierają się szybciej przy wielu pracownikach.
+
+### Instalacja
+
+- Windows: program uruchamia się także wtedy, gdy konsola nie obsługuje polskich znaków.
+- Serwer Linux: aktualizacja zachowuje port, a odinstalowanie usuwa regułę zapory dodaną przez instalator.
+- Uzupełniona instrukcja: przywracanie kopii na serwerze, włączanie sprawdzania aktualizacji, Kalendarz Google.
+
 ## 1.1.1 – 2026-12-22
 
 Wygodniejsza praca przy wielu pracownikach i terminach oraz własne listy w historii serwisowej. Dane z 1.0.x i 1.1.0 zostają. Przed zmianą bazy program sam tworzy kopię z dopiskiem „przed-1.1.1” (Panel → Kopie zapasowe).

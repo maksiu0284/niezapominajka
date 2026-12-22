@@ -3,10 +3,17 @@
 # chyba że podasz --usun-dane.
 set -euo pipefail
 if [ "$(id -u)" -ne 0 ]; then echo "Uruchom przez sudo"; exit 1; fi
+UNIT=/etc/systemd/system/niezapominajka.service
+PORT="$(sed -n 's/^Environment="\{0,1\}NIEZAPOMINAJKA_PORT=\([0-9]\{1,5\}\).*/\1/p' "$UNIT" 2>/dev/null | tail -n 1 || true)"
 systemctl disable --now niezapominajka 2>/dev/null || true
-rm -f /etc/systemd/system/niezapominajka.service
+rm -f "$UNIT"
 systemctl daemon-reload
 rm -rf /opt/niezapominajka
+# Tylko reguła dodana przez instalator (port i komentarz „Niezapominajka”).
+if [ -n "$PORT" ] && command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -Eq "^$PORT/tcp .*# Niezapominajka[[:space:]]*$"; then
+  ufw --force delete allow "$PORT/tcp" >/dev/null || true
+  echo "Usunięto regułę zapory dla portu $PORT."
+fi
 if [ "${1:-}" = "--usun-dane" ]; then
   rm -rf /var/lib/niezapominajka
   userdel niezapominajka 2>/dev/null || true

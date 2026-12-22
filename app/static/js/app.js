@@ -431,6 +431,19 @@
     $("#notify-text").addEventListener("input", e => (e.target.dataset.edited = "1"));
     $("#notify-subject").addEventListener("input", e => (e.target.dataset.edited = "1"));
     $$("[data-channel]", ndlg).forEach(a => a.addEventListener("click", e => { e.preventDefault(); setChannel(a.dataset.channel); }));
+    // Ślad w dzienniku zdarzeń: otwarcie SMS / e-maila albo skopiowanie treści.
+    async function logNotify(mode, text) {
+      const c = state.contact, address = c ? (state.channel === "sms" ? c.phone : c.email) : "";
+      const r = await fetch("/api/powiadomienie", {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ csrf, term_id: state.data.term.id, channel: state.channel, mode, recipient: c ? c.name : "", address, text }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Błąd zapisu");
+    }
+    const logError = e => {
+      const err = $("#notify-error");
+      err.textContent = "Nie udało się zapisać powiadomienia w dzienniku: " + e.message; err.hidden = false;
+    };
     $("#notify-send").addEventListener("click", async () => {
       const c = state.contact; if (!c) return;
       const text = $("#notify-text").value.trim();
@@ -443,14 +456,8 @@
         url = "mailto:" + encodeURIComponent(address) + "?subject=" + encodeURIComponent($("#notify-subject").value) + "&body=" + encodeURIComponent(text);
       }
       try {
-        const r = await fetch("/api/powiadomienie", {
-          method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-          body: JSON.stringify({ csrf, term_id: state.data.term.id, channel: state.channel, recipient: c.name, address, text }),
-        });
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Błąd zapisu");
-      } catch (e) {
-        err.textContent = "Nie udało się zapisać powiadomienia w dzienniku: " + e.message; err.hidden = false; return;
-      }
+        await logNotify("open", text);
+      } catch (e) { logError(e); return; }
       window.location.href = url;
       ndlg.close();
     });
@@ -461,6 +468,8 @@
       const ok = await copyText(text);
       label.textContent = ok ? "Skopiowano" : "Nie udało się";
       setTimeout(() => (label.textContent = "Kopiuj"), 1800);
+      $("#notify-error").hidden = true;
+      if (ok) try { await logNotify("copy", text); } catch (e) { logError(e); }
     });
   }
 

@@ -35,6 +35,7 @@
       <div class="field"><label for="https_cert">Plik certyfikatu (.pem / .crt)</label><input type="text" name="https_cert" id="https_cert" value="{{ settings.https_cert }}"></div>
       <div class="field"><label for="https_key">Plik klucza (.key)</label><input type="text" name="https_key" id="https_key" value="{{ settings.https_key }}"></div>
     </div>
+    <p class="xs muted">Pliki musi móc odczytać konto, na którym działa program. Na serwerze Linux jest to użytkownik <code>niezapominajka</code>, który nie ma dostępu do <code>/home</code> – skopiuj pliki np. do <code>/etc/niezapominajka</code>. Program sprawdzi je przy zapisie.</p>
     <p class="xs muted">Program uruchomi się wtedy pod adresem https://. Przy Tailscale i Cloudflare nie jest to potrzebne – szyfrowanie zapewnia tunel.</p>
   </details>
   <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("check") }}Zapisz</button></div>
@@ -56,7 +57,7 @@
       <form method="post" action="/panel/dostep-zdalny/tailscale"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="off"><button class="btn btn-sm" type="submit">{{ icon("x") }}Wyłącz udostępnianie</button></form>
     </div>
     {% if st.ts_serve %}<pre class="cmd-out xs">{{ st.ts_serve }}</pre>{% endif %}
-    <p class="xs muted">Na Linuksie polecenie może wymagać jednorazowo <code>sudo tailscale set --operator=$USER</code>.</p>
+    <p class="xs muted">Na serwerze Linux przycisk wymaga jednorazowo polecenia <code>sudo tailscale set --operator=niezapominajka</code>. Przy AppImage wpisz zamiast tego swoją nazwę użytkownika.</p>
     {% endif %}
   </section>
   <section class="card card-pad stack">

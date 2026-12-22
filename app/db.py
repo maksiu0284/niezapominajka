@@ -188,6 +188,15 @@ CREATE TABLE IF NOT EXISTS notification_sent (
     PRIMARY KEY(term_id, recipient, channel, stage)
 );
 
+-- Zestawienia dzienne już wysłane na dany adres (od 1.1.2).
+CREATE TABLE IF NOT EXISTS digest_sent (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL,
+    day TEXT NOT NULL,
+    address TEXT NOT NULL,
+    PRIMARY KEY(user_id, channel, day, address)
+);
+
 CREATE TABLE IF NOT EXISTS notification_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
@@ -319,7 +328,6 @@ def connect():
     conn = sqlite3.connect(config.DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
     return conn
 
 
@@ -366,7 +374,7 @@ def _restrict_data_dir():
 
 
 # Numer wersji schematu bazy (PRAGMA user_version). Podnosimy przy każdej zmianie danych.
-SCHEMA_VERSION = 111
+SCHEMA_VERSION = 112
 
 NEW_COLUMNS = {
     "employees": [
@@ -377,6 +385,25 @@ NEW_COLUMNS = {
     "attachments": [("category", "TEXT"), ("history_id", "INTEGER REFERENCES service_history(id) ON DELETE CASCADE")],
     "audit_log": [("object_id", "INTEGER")],
 }
+
+
+class NewerDatabase(Exception):
+    """Baza pochodzi z nowszej wersji programu – tej wersji nie wolno jej zmieniać."""
+
+    def __init__(self):
+        super().__init__(f"Baza danych pochodzi z nowszej wersji programu niż {config.APP_VERSION}. Program jej nie zmienił. "
+                         "Zainstaluj nowszą wersję Niezapominajki albo przywróć kopię zapasową z tej wersji.")
+
+
+def _refuse_newer():
+    if config.DB_PATH.exists():
+        conn = sqlite3.connect(config.DB_PATH, timeout=15)
+        try:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            conn.close()
+        if version > SCHEMA_VERSION:
+            raise NewerDatabase()
 
 
 def _needs_upgrade():
@@ -425,7 +452,14 @@ def _upgrade_111(c):
                 c.execute("INSERT OR IGNORE INTO history_kinds(module,key,name,sort) VALUES(?,?,?,?)", (module, key, name, i))
 
 
+_ready = None  # plik bazy przygotowany w tym procesie
+
+
 def init():
+    global _ready
+    if _ready == config.DB_PATH:
+        return
+    _refuse_newer()
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     _restrict_data_dir()
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -436,6 +470,11 @@ def init():
         from . import services
         path = services.create_backup(f"przed-{config.APP_VERSION}")
         print("Kopia zapasowa przed aktualizacją bazy:", path)
+    conn = connect()
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")  # ustawienie zostaje w pliku bazy
+    finally:
+        conn.close()
     with tx() as c:
         c.executescript(SCHEMA)
         for table, cols in NEW_COLUMNS.items():
@@ -459,6 +498,11 @@ def init():
                     "INSERT INTO categories(module,name,interval_value,interval_unit,sort) VALUES(?,?,?,?,?)",
                     (m, n, iv, iu, i),
                 )
+        # Po zainstalowaniu innej wersji programu wszyscy logują się ponownie.
+        row = c.execute("SELECT value FROM settings WHERE key='program_version'").fetchone()
+        if not row or row[0] != config.APP_VERSION:
+            c.execute("DELETE FROM sessions")
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('program_version',?)", (config.APP_VERSION,))
         # 1.0.2: konta nie są już blokowane po błędnych hasłach – zdejmujemy stare blokady.
         c.execute("UPDATE users SET locked_until=NULL, failed_attempts=0 WHERE locked_until IS NOT NULL OR failed_attempts<>0")
     # 1.0.2: klucz podpisu ciasteczek nie jest już potrzebny (sesje są na serwerze).
@@ -469,6 +513,7 @@ def init():
     # 1.0.2: typ załączników ustalany po zawartości – poprawiamy rekordy zapisane wcześniej.
     from . import files
     files.fix_stored_types(sys.modules[__name__], config.UPLOAD_DIR)
+    _ready = config.DB_PATH
 
 
 def get_settings():

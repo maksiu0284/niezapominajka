@@ -67,6 +67,7 @@
         <form method="post" action="/profil/kalendarz" data-confirm="Utworzyć nowy adres? Stary przestanie działać we wszystkich kalendarzach." data-confirm-title="Nowy adres" data-confirm-ok="Utwórz"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm btn-ghost" type="submit">{{ icon("repeat") }}Nowy adres</button></form>
         <form method="post" action="/profil/kalendarz/usun"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm btn-ghost" type="submit">{{ icon("x") }}Wyłącz</button></form>
       </div>
+      <p class="xs muted">Kalendarz Google pobiera dane z internetu, więc może nie otworzyć adresu z sieci firmowej ani z Tailscale. Wtedy pobierz jednorazowy <a href="/eksport/kalendarz.ics?widok=all&moje=1">plik .ics</a> i zaimportuj go – bez późniejszych aktualizacji.</p>
       {% if not settings.public_url %}<p class="xs muted">Adres działa w sieci firmowej. Poza firmą – po skonfigurowaniu dostępu zdalnego.</p>{% endif %}
       {% else %}
       <p class="small">Utwórz prywatny adres, aby widzieć swoje terminy w Google Kalendarzu, kalendarzu iPhone'a lub Outlooku.</p>

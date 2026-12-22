@@ -24,7 +24,7 @@ def test_calosc(tmp_path):
         q = srv.q
         T = dt.date.today()
         Y = T.year
-        ok("user_version",q("pragma user_version")[0][0]==111)
+        ok("user_version",q("pragma user_version")[0][0]==112)
         ok("migracja historii",[r[:3] for r in q("select term_id,kind,cost from service_history")]==[(1,"przeglad",149.0)])
         k=list((srv.dane / "kopie").glob(f"*przed-{WERSJA}*")); ok("kopia przed",len(k)==1)
         z=zipfile.ZipFile(k[0]); (tmp_path / "k.db").write_bytes(z.read([n for n in z.namelist() if n.endswith(".db")][0]))

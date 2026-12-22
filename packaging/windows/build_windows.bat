@@ -9,7 +9,7 @@ build\venv-win\Scripts\pyinstaller --noconfirm --clean --workpath build\win --di
 set NZ_ONEFILE=1
 build\venv-win\Scripts\pyinstaller --noconfirm --workpath build\win1 --distpath dist-win packaging\windows\niezapominajka.spec || exit /b 1
 set NZ_ONEFILE=
-move /Y dist-win\Niezapominajka-przenosna.exe dist-win\Niezapominajka-1.1.1-przenosna.exe
+move /Y dist-win\Niezapominajka-przenosna.exe dist-win\Niezapominajka-1.1.2-przenosna.exe
 set ISCC="%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not exist %ISCC% set ISCC="%ProgramFiles%\Inno Setup 6\ISCC.exe"
 %ISCC% packaging\windows\installer.iss || exit /b 1

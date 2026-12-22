@@ -4,6 +4,7 @@ Przebieg: właściciel pobiera wzór, uzupełnia arkusze, wgrywa plik, program p
 podgląd z błędami i dopiero po zatwierdzeniu zapisuje wszystko w jednej transakcji.
 """
 import io
+import math
 from datetime import date, datetime
 
 from openpyxl import Workbook, load_workbook
@@ -50,6 +51,8 @@ def template_xlsx():
         ["5. Nieznany rodzaj sprawy zostanie dodany do listy rodzajów."],
         ["6. Termin cykliczny: wpisz „Co ile” (np. 12) i jednostkę (dni / miesięcy / lat)."],
         ["7. Wgraj plik w Panelu właściciela → Import z Excela. Program najpierw pokaże podgląd i błędy."],
+        ["8. Osoba, numer rejestracyjny lub numer inwentarzowy, które już są w programie, zostaną pominięte, a ich terminy dopisane do istniejącej karty."],
+        ["    Danych istniejącej karty import nie zmienia. Drugą osobę o tym samym imieniu i nazwisku dodasz, zaznaczając ją w podglądzie."],
         [], ["Przykład wiersza w arkuszu Terminy:"],
         ["Pojazdy", "DW 12345", "Przegląd techniczny", "", "2027-03-15", 12, "miesięcy", "Jan Kowalski", "", "", "", "", ""],
     ]
@@ -116,13 +119,17 @@ def _date(v):
 def _num(v, integer=False):
     if v in (None, ""):
         return None
-    if isinstance(v, (int, float)):
-        return int(v) if integer else float(v)
-    s = _text(v).replace(" ", "").replace(",", ".")
     try:
-        return int(float(s)) if integer else float(s)
-    except ValueError:
+        n = float(v if isinstance(v, (int, float)) else _text(v).replace(" ", "").replace(",", "."))
+    except (ValueError, OverflowError):
         return "BŁĄD"
+    if not math.isfinite(n) or abs(n) >= 1e15:
+        return "BŁĄD"
+    return int(n) if integer else n
+
+
+# Nagłówki kolumn we wzorach pobranych ze starszych wersji.
+OLD_LABELS = {"notify_channel": "automatyczne powiadomienia"}
 
 
 def _rows(ws):
@@ -137,28 +144,84 @@ def _emp_key(name):
     return " ".join(str(name or "").lower().split())
 
 
-def parse(content: bytes):
-    """Zwraca (plan, błędy, ostrzeżenia). Plan zawiera gotowe rekordy do zapisu."""
+def _namesake_note(name):
+    return f"W programie jest więcej niż jedna osoba „{name}” – użyto karty dodanej najwcześniej."
+
+
+def resolve(targets, module, name):
+    """Czego dotyczy nazwa z pliku: ("id", karta), ("row", nowy wiersz) albo (None, None)."""
+    if not name or module not in targets:
+        return None, None
+    return targets[module].get(_emp_key(name) if module == "employees" else name.lower(), (None, None))
+
+
+def _boss_loops(items, targets):
+    """Wiersze pracowników, których przełożeni tworzą pętlę (nowe osoby mogą zapętlić się tylko między sobą)."""
+    boss = {}
+    for item in items:
+        ref = item["emp_refs"].get("supervisor_id")
+        kind, target = targets.get(_emp_key(ref), (None, None)) if ref else (None, None)
+        if kind == "row" and target != item["row"]:
+            boss[item["row"]] = target
+    out = []
+    for start in boss:
+        seen, cur = set(), start
+        while cur in boss and cur not in seen:
+            seen.add(cur)
+            cur = boss[cur]
+            if cur == start:
+                out.append(start)
+                break
+    return out
+
+
+def _term_key(module, object_id, t):
+    return (module, object_id, str(t["due_date"]), *(str(t[k] or "").strip().lower() for k in
+                                                     ("category", "title", "counterparty", "document_number")))
+
+
+def parse(content: bytes, add_rows=()):
+    """Zwraca (plan, błędy, ostrzeżenia). Plan zawiera gotowe rekordy do zapisu.
+
+    Rekordy, które już są w programie, są pomijane, a terminy trafiają do istniejących kart.
+    add_rows: wiersze arkusza Pracownicy, które mimo tego samego imienia i nazwiska są nową osobą.
+    plan["targets"][moduł] mówi, czego dotyczy nazwa z pliku: ("id", karta) albo ("row", nowy wiersz)."""
     errors, warnings = [], []
     try:
         wb = load_workbook(io.BytesIO(content), data_only=True, read_only=True)
     except Exception:
         return None, [("plik", 0, "To nie jest poprawny plik Excela (.xlsx).")], []
-    plan = {"employees": [], "vehicles": [], "machines": [], "terms": [], "new_categories": []}
+    plan = {"employees": [], "vehicles": [], "machines": [], "terms": [], "new_categories": [],
+            "skipped": {"employees": 0, "vehicles": 0, "machines": 0, "terms": 0}, "same_name": []}
 
-    existing_emps = {_emp_key(f"{e['first_name']} {e['last_name']}"): e["id"] for e in svc.employees_brief()}
-    new_emps = set()
+    emps = {}
+    namesakes = set()
+    for e in sorted(svc.employees_brief(), key=lambda e: e["id"]):
+        k = _emp_key(f"{e['first_name']} {e['last_name']}")
+        if k in emps:
+            namesakes.add(k)
+        emps.setdefault(k, ("id", e["id"]))
+    vehicles = {str(v["registration"]).lower(): ("id", v["id"])
+                for v in svc.all_objects("vehicles") if v.get("registration")}
+    # Maszynę można wskazać numerem albo nazwą; numer ma pierwszeństwo.
+    mach_no, mach_name = {}, {}
+    for m in sorted(svc.all_objects("machines"), key=lambda m: m["id"]):
+        if m.get("inventory_number"):
+            mach_no[str(m["inventory_number"]).lower()] = ("id", m["id"])
+        if m.get("name"):
+            mach_name.setdefault(str(m["name"]).lower(), ("id", m["id"]))
+    unique = {"vehicles": vehicles, "machines": mach_no}
 
+    all_errors = errors
     for module, title in SHEETS.items():
         if title not in wb.sheetnames:
             continue
         cols = _object_columns(module)
-        meta = config.MODULES[module]
         seen_unique = {}
         for rownum, row in _rows(wb[title]):
-            rec, emp_refs = {}, {}
+            rec, emp_refs, errors, known = {}, {}, [], None  # błędy wiersza liczą się tylko, gdy nie jest pomijany
             for name, label, f in cols:
-                raw = row.get(f["label"].lower())
+                raw = row.get(f["label"].lower(), row.get(OLD_LABELS.get(name)))
                 if f["type"] == "date":
                     val = _date(raw) if raw not in (None, "") else None
                     if raw not in (None, "") and not val:
@@ -186,35 +249,57 @@ def parse(content: bytes):
                     errors.append((title, rownum, f"Nieprawidłowy e-mail „{val}”."))
                 if f.get("unique") and val:
                     key = val.lower()
-                    if key in seen_unique:
+                    if unique[module].get(key, ("",))[0] == "id":
+                        known = (f["label"], val, unique[module][key])
+                    elif key in seen_unique:
                         errors.append((title, rownum, f"{f['label']} „{val}” powtarza się (wiersz {seen_unique[key]})."))
-                    elif db.one(f"SELECT id FROM {meta['table']} WHERE {name}=? COLLATE NOCASE", (val,)):
-                        errors.append((title, rownum, f"{f['label']} „{val}” jest już w programie."))
-                    seen_unique[key] = rownum
+                    seen_unique.setdefault(key, rownum)
                 rec[name] = val
+            if known:
+                label, val, target = known
+                plan["skipped"][module] += 1
+                warnings.append((title, rownum, f"{label} „{val}” jest już w programie – wiersz pominięto, terminy trafią do istniejącej karty."))
+                if module == "machines" and rec.get("name"):
+                    mach_name.setdefault(rec["name"].lower(), target)
+                continue
             if module == "employees" and rec.get("first_name") and rec.get("last_name"):
-                k = _emp_key(f"{rec['first_name']} {rec['last_name']}")
-                if k in existing_emps or k in new_emps:
-                    warnings.append((title, rownum, f"Pracownik „{rec['first_name']} {rec['last_name']}” już istnieje – zostanie dodany drugi raz."))
-                new_emps.add(k)
+                name = f"{rec['first_name']} {rec['last_name']}"
+                k = _emp_key(name)
+                if k in emps:
+                    add = rownum in add_rows
+                    plan["same_name"].append({"row": rownum, "name": name, "add": add,
+                                              "where": "w programie" if emps[k][0] == "id" else "wcześniej w pliku"})
+                    if not add:
+                        plan["skipped"][module] += 1
+                        continue
+                    namesakes.discard(k)
+                emps[k] = ("row", rownum)
+            all_errors += errors
+            if module == "vehicles" and rec.get("registration"):
+                vehicles.setdefault(rec["registration"].lower(), ("row", rownum))
+            if module == "machines":
+                if rec.get("inventory_number"):
+                    mach_no.setdefault(rec["inventory_number"].lower(), ("row", rownum))
+                if rec.get("name"):
+                    mach_name.setdefault(rec["name"].lower(), ("row", rownum))
             plan[module].append({"row": rownum, "data": rec, "emp_refs": emp_refs})
+    errors = all_errors
 
-    known_emps = set(existing_emps) | new_emps
+    machines = {**mach_name, **mach_no}
+    targets = plan["targets"] = {"employees": emps, "vehicles": vehicles, "machines": machines}
+    known_emps = set(emps)
     for module in SHEETS:
         for item in plan[module]:
             for name, ref in item["emp_refs"].items():
                 if _emp_key(ref) not in known_emps:
                     errors.append((SHEETS[module], item["row"], f"Nie znaleziono pracownika „{ref}”."))
+                elif _emp_key(ref) in namesakes:
+                    warnings.append((SHEETS[module], item["row"], _namesake_note(ref)))
+    for rownum in _boss_loops(plan["employees"], emps):
+        errors.append((SHEETS["employees"], rownum, "Przełożeni tworzą pętlę (osoba byłaby pośrednio swoim przełożonym)."))
 
     # Indeksy obiektów do arkusza Terminy
-    veh_keys = {v["registration"].lower() for v in svc.all_objects("vehicles") if v.get("registration")}
-    veh_keys |= {i["data"]["registration"].lower() for i in plan["vehicles"] if i["data"].get("registration")}
-    mach_keys = set()
-    for m in svc.all_objects("machines"):
-        mach_keys |= {str(m.get("inventory_number") or "").lower(), str(m.get("name") or "").lower()}
-    for i in plan["machines"]:
-        mach_keys |= {str(i["data"].get("inventory_number") or "").lower(), str(i["data"].get("name") or "").lower()}
-    mach_keys.discard("")
+    saved_terms = {_term_key(t["module"], t["object_id"], t) for t in db.query("SELECT * FROM terms WHERE status='open'")}
     cats = {(c["module"], c["name"].lower()) for c in svc.categories()}
 
     if TERM_SHEET in wb.sheetnames:
@@ -227,9 +312,9 @@ def parse(content: bytes):
             obj = _text(g["object"])
             if module == "employees" and _emp_key(obj) not in known_emps:
                 errors.append((TERM_SHEET, rownum, f"Nie znaleziono pracownika „{obj}”."))
-            if module == "vehicles" and obj.lower() not in veh_keys:
+            if module == "vehicles" and obj.lower() not in vehicles:
                 errors.append((TERM_SHEET, rownum, f"Nie znaleziono pojazdu o numerze „{obj}”."))
-            if module == "machines" and obj.lower() not in mach_keys:
+            if module == "machines" and obj.lower() not in machines:
                 errors.append((TERM_SHEET, rownum, f"Nie znaleziono maszyny „{obj}”."))
             category = _text(g["category"])
             if not category:
@@ -260,14 +345,23 @@ def parse(content: bytes):
             resp = _text(g["responsible"])
             if resp and _emp_key(resp) not in known_emps:
                 errors.append((TERM_SHEET, rownum, f"Nie znaleziono osoby odpowiedzialnej „{resp}”."))
-            plan["terms"].append({"row": rownum, "module": module, "object": obj, "category": category,
-                                  "title": _text(g["title"]) or None, "due_date": due.isoformat() if due else None,
-                                  "interval_value": iv if iu else None, "interval_unit": iu if iv else None,
-                                  "remind_days": remind, "responsible": resp, "counterparty": _text(g["counterparty"]) or None,
-                                  "amount": amount, "document_number": _text(g["document_number"]) or None,
-                                  "notes": _text(g["notes"]) or None})
+            for ref in {_emp_key(x): x for x in (obj if module == "employees" else "", resp) if x}.values():
+                if _emp_key(ref) in namesakes:
+                    warnings.append((TERM_SHEET, rownum, _namesake_note(ref)))
+            term = {"row": rownum, "module": module, "object": obj, "category": category,
+                    "title": _text(g["title"]) or None, "due_date": due.isoformat() if due else None,
+                    "interval_value": iv if iu else None, "interval_unit": iu if iv else None,
+                    "remind_days": remind, "responsible": resp, "counterparty": _text(g["counterparty"]) or None,
+                    "amount": amount, "document_number": _text(g["document_number"]) or None,
+                    "notes": _text(g["notes"]) or None}
+            kind, oid = resolve(targets, module, obj)
+            if (kind == "id" or module == "company") and _term_key(module, oid, term) in saved_terms:
+                plan["skipped"]["terms"] += 1
+                warnings.append((TERM_SHEET, rownum, f"Taki sam otwarty termin („{category}”, {svc.fmt_date(term['due_date'])}) jest już w programie – pominięto."))
+                continue
+            plan["terms"].append(term)
     total = sum(len(plan[k]) for k in ("employees", "vehicles", "machines", "terms"))
-    if total == 0 and not errors:
+    if total == 0 and not errors and not any(plan["skipped"].values()):
         errors.append(("plik", 0, "Plik nie zawiera danych do importu. Uzupełnij arkusze wzoru."))
     return plan, errors, warnings
 
@@ -279,50 +373,43 @@ def apply(plan, user_id):
     now = db.now_str()
     counts = {"employees": 0, "vehicles": 0, "machines": 0, "terms": 0, "categories": 0}
     with db.tx() as conn:
-        emp_ids = {}
-        for e in conn.execute("SELECT id, first_name, last_name FROM employees").fetchall():
-            emp_ids[_emp_key(f"{e['first_name']} {e['last_name']}")] = e["id"]
+        new_ids = {"employees": {}, "vehicles": {}, "machines": {}}
+
+        def find(module, name):
+            kind, value = resolve(plan["targets"], module, name)
+            return new_ids[module].get(value) if kind == "row" else value
+
         for item in plan["employees"]:
             d = dict(item["data"])
             cols = list(d) + ["created_at", "updated_at"]
             cur = conn.execute(f"INSERT INTO employees({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
                                list(d.values()) + [now, now])
-            emp_ids[_emp_key(f"{d['first_name']} {d['last_name']}")] = cur.lastrowid
+            new_ids["employees"][item["row"]] = cur.lastrowid
             item["id"] = cur.lastrowid
             counts["employees"] += 1
         # Przełożony może być w tym samym pliku, w dalszym wierszu – dlatego dopiero teraz.
         for item in plan["employees"]:
             for name, ref in item["emp_refs"].items():
-                boss = emp_ids.get(_emp_key(ref))
+                boss = find("employees", ref)
                 if boss != item["id"]:
                     conn.execute(f"UPDATE employees SET {name}=? WHERE id=?", (boss, item["id"]))
-        obj_ids = {"vehicles": {}, "machines": {}}
         for module in ("vehicles", "machines"):
             for item in plan[module]:
                 d = dict(item["data"])
                 for name, ref in item["emp_refs"].items():
-                    d[name] = emp_ids.get(_emp_key(ref))
+                    d[name] = find("employees", ref)
                 cols = list(d) + ["created_at", "updated_at"]
                 cur = conn.execute(f"INSERT INTO {module}({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
                                    list(d.values()) + [now, now])
+                new_ids[module][item["row"]] = cur.lastrowid
                 counts[module] += 1
-        for r in conn.execute("SELECT id, registration FROM vehicles").fetchall():
-            obj_ids["vehicles"][str(r["registration"]).lower()] = r["id"]
-        for r in conn.execute("SELECT id, name, inventory_number, responsible_employee_id FROM machines").fetchall():
-            obj_ids["machines"].setdefault(str(r["name"] or "").lower(), r["id"])
-            if r["inventory_number"]:
-                obj_ids["machines"][str(r["inventory_number"]).lower()] = r["id"]
         for module, name in plan["new_categories"]:
             cur = conn.execute("INSERT OR IGNORE INTO categories(module,name,sort) VALUES(?,?,99)", (module, name))
             counts["categories"] += cur.rowcount
         for t in plan["terms"]:
             m = t["module"]
-            oid = None
-            if m == "employees":
-                oid = emp_ids.get(_emp_key(t["object"]))
-            elif m in obj_ids:
-                oid = obj_ids[m].get(t["object"].lower())
-            resp = emp_ids.get(_emp_key(t["responsible"])) if t["responsible"] else None
+            oid = find(m, t["object"])
+            resp = find("employees", t["responsible"])
             if resp is None:
                 if m == "employees":
                     resp = oid

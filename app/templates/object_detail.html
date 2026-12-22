@@ -23,7 +23,7 @@
   <div class="page-actions">
     {% if P.add %}<a class="btn btn-primary" href="/terminy/nowy?modul={{ module }}&obiekt={{ obj.id }}">{{ icon("plus") }}Dodaj termin</a>{% endif %}
     {% if P.edit %}<a class="btn" href="{{ here }}/edycja">{{ icon("edit") }}Edytuj</a>{% endif %}
-    {% if P.delete %}{{ confirm_delete(here ~ "/usun", "Usuń: " ~ title, "Usunąć „" ~ title ~ "” razem ze wszystkimi terminami (" ~ (open_terms|length + done_terms|length) ~ ") i plikami? Tej operacji nie można cofnąć.") }}{% endif %}
+    {% if P.delete %}{{ confirm_delete(here ~ "/usun", "Usuń: " ~ title, "Usunąć „" ~ title ~ "” razem ze wszystkimi terminami (" ~ (open_terms|length + (extra.done_total if extra.done_total is defined else done_terms|length)) ~ ")" ~ (", wpisami historii (" ~ extra.history.total ~ ")" if extra.history is defined else "") ~ " i plikami? Tej operacji nie można cofnąć.") }}{% endif %}
   </div>
 </div>
 

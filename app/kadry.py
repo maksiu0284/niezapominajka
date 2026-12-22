@@ -8,7 +8,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
 from . import config, db, history as hist, leave, services as svc
-from .main import (_export_response, app, attachments_for, ctx, flash, float_or_none, form_data, go, int_or_none,
+from .main import (_export_response, app, attachments_for, attachments_linked, ctx, flash, float_or_none, form_data, go, int_or_none,
                    module_or_404, object_changes, parse_custom, remove_file, render, safe_back, save_attachments, templates)
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -66,8 +66,13 @@ def _visible_employees(c):
     return emps
 
 
-def _balance(c, employee_id, year):
-    b = leave.balance(employee_id, year, leave.carry_first(c.settings))
+def _balances(c):
+    """Liczniki wszystkich pracowników naraz – na strony z listą osób."""
+    return leave.balances(leave.carry_first(c.settings))
+
+
+def _balance(c, employee_id, year, calc=None):
+    b = (calc or leave.balances(leave.carry_first(c.settings), employee_id))(employee_id, year)
     if not c.can("employees", "edit") and c.user["employee_id"] != employee_id:
         b["other"].pop("zwolnienie", None)
     return b
@@ -116,12 +121,13 @@ def leaves_page(request: Request, m: str = ""):
     for e in entries:
         for d in e["days"]:
             cells.setdefault(e["employee_id"], {})[d] = e
-    rows = [{**e, "cells": cells.get(e["id"], {}), "balance": _balance(c, e["id"], first.year)}
+    calc = _balances(c)
+    rows = [{**e, "cells": cells.get(e["id"], {}), "balance": _balance(c, e["id"], first.year, calc)}
             for e in _visible_employees(c)]
     return render(request, "leaves.html", c, rows=rows, days=days, entries=entries, month=first.strftime("%Y-%m"),
                   month_label=f"{leave.MONTHS[first.month]} {first.year}", year=first.year,
                   prev=prev.strftime("%Y-%m"), next=nxt.strftime("%Y-%m"),
-                  holidays=[d for d in days if d["holiday"]], can_edit=c.can("employees", "edit"))
+                  holidays=[d for d in days if d["holiday"]], shown_kinds={e["kind"] for e in entries}, can_edit=c.can("employees", "edit"))
 
 
 def _leave_form(request, c, values, errors, original=None, back="/urlopy"):
@@ -134,10 +140,11 @@ def _leave_form(request, c, values, errors, original=None, back="/urlopy"):
         busy.setdefault(r["employee_id"], {})[r["day"]] = config.LEAVE_KINDS.get(r["kind"], {}).get("label", "")
     # Lata, dla których formularz pokazuje pozostałe dni (także lata edytowanego wpisu).
     years = {today.year - 1, today.year, today.year + 1} | {int(d[:4]) for d in (original or {}).get("days", [])}
+    calc = _balances(c)
     for e in emps:
         balances[e["id"]] = {}
         for y in years:
-            b = leave.balance(e["id"], y, leave.carry_first(c.settings))
+            b = calc(e["id"], y)
             left, od = b["left"], b["on_demand"] - b["on_demand_used"]
             if original and original["employee_id"] == e["id"]:  # dni tego wpisu wracają do puli na czas edycji
                 n = sum(1 for d in original["days"] if d[:4] == str(y))
@@ -330,11 +337,14 @@ async def leave_delete(request: Request, lid: int):
 
 
 def _limit_rows(c, year):
-    rows = []
+    rows, limits, calc = [], {}, _balances(c)
+    for r in db.query("SELECT * FROM leave_limits WHERE year<=? ORDER BY year", (year,)):
+        limits.setdefault(r["employee_id"], {})[r["year"]] = r
     for e in svc.employees_brief():
-        cur = db.one("SELECT * FROM leave_limits WHERE employee_id=? AND year=?", (e["id"], year))
-        prev = db.one("SELECT * FROM leave_limits WHERE employee_id=? AND year<? ORDER BY year DESC LIMIT 1", (e["id"], year))
-        b = _balance(c, e["id"], year)
+        mine = dict(limits.get(e["id"], {}))
+        cur = mine.pop(year, None)
+        prev = mine[max(mine)] if mine else None
+        b = _balance(c, e["id"], year, calc)
         base = cur or prev
         rows.append({**e, "saved": bool(cur), "hint_year": prev["year"] if prev and not cur else None,
                      "days": base["days"] if base else "",
@@ -425,9 +435,9 @@ def leaves_export(request: Request, fmt: str, rok: int = 0):
         return _export_response(fmt, f"urlopy-{year}", "Urlopy", heads, out)
     bh = ["Pracownik", "Limit roczny", "Zaległy", "Razem", "Wykorzystano", "Zaplanowano", "Pozostało",
           "w tym zaległy", "Na żądanie – limit", "Na żądanie – użyte", "Na żądanie – pozostało"]
-    br = []
+    br, calc = [], _balances(c)
     for e in _visible_employees(c):
-        b = _balance(c, e["id"], year)
+        b = _balance(c, e["id"], year, calc)
         br.append([f"{e['first_name']} {e['last_name']}", b["days"], b["carry"], b["total"], b["used"], b["planned"],
                    b["left"], b["carry_left"], b["on_demand"], b["on_demand_used"], b["on_demand_left"]])
     body = svc.to_xlsx_sheets([(f"Stan {year}", bh, br), ("Wpisy", heads, out)])
@@ -687,10 +697,14 @@ def _history_rows(c, module, oid, kind="", year="", costs=True):
 def history_card(c, module, oid, kind="", year=""):
     everything = _history_rows(c, module, oid)
     rows = _history_rows(c, module, oid, kind, year) if kind or year else everything
+    by_term, by_entry = {}, {}
+    for a in attachments_linked(module, oid):
+        if a["history_id"]:
+            by_entry.setdefault(a["history_id"], []).append(a)
+        elif a["term_id"]:
+            by_term.setdefault(a["term_id"], []).append(a)
     for r in rows:
-        r["files"] = attachments_for(module, term_id=r["term_id"]) if r["term_id"] else attachments_for(module, history_id=r["id"])
-        if r["term_id"]:
-            r["files"] += attachments_for(module, history_id=r["id"])
+        r["files"] = by_term.get(r["term_id"], []) + by_entry.get(r["id"], [])
     return {"rows": rows, "sum": hist.summary(everything), "total": len(everything), "kind": kind, "year": year,
             "kinds": hist.kinds(module, *hist.used_kinds(module, oid)),
             "filtered_cost": sum(r["cost"] or 0 for r in rows)}

@@ -31,6 +31,10 @@ def parse_args():
 
 
 def main():
+    # Konsola Windows ze starą stroną kodową nie zna polskich liter – komunikat nie może zatrzymać programu.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args()
     if args.host:
         os.environ["NIEZAPOMINAJKA_HOST"] = args.host

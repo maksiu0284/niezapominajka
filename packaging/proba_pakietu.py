@@ -83,6 +83,6 @@ with TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         start(stare, "/logowanie", "Niezapominajka")
     with baza(stare) as c:
         assert ile() == przed and przed[0] > 0, "liczba rekordów zmieniła się"
-        assert c.execute("pragma user_version").fetchone()[0] >= 111
+        assert c.execute("pragma user_version").fetchone()[0] >= 112
     assert len(list((stare / "kopie").glob(f"*przed-{WERSJA}*"))) == 1, "brak kopii sprzed aktualizacji"
 sys.stdout.write(f"OK {WERSJA}: pierwszy start, ponowny start, aktualizacja z 1.0.2\n")

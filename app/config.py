@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Niezapominajka"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 APP_TAGLINE = "Przypominajka ważnych terminów w firmie"
 AUTHOR = "Maksymilian Staszewski"
 AUTHOR_EMAIL = "maksymilianstaszewski@gmail.com"
@@ -93,7 +93,7 @@ MODULES = {
             {"name": "email", "label": "E-mail", "type": "email"},
             {"name": "contract_type", "label": "Rodzaj umowy", "type": "text"},
             {"name": "hired_on", "label": "Data zatrudnienia", "type": "date"},
-            {"name": "notify_channel", "label": "Automatyczne powiadomienia", "type": "select",
+            {"name": "notify_channel", "label": "Powiadomienia automatyczne", "type": "select",
              "options": USER_CHANNELS, "default": "none",
              "hint": "Działa, gdy właściciel włączy automatyczne powiadomienia w panelu."},
             {"name": "emergency_name", "label": "Kontakt awaryjny", "type": "text",

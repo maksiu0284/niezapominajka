@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 repo=maksiu0284/niezapominajka
 v=${1:-}
 [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ( ${2:-} == --test || ${2:-} == --publikuj ) ]] ||
-  { echo "Użyj: bash opublikuj-wersje.sh 1.1.1 --test  albo  --publikuj '/pełna/ścieżka/do/zestawu'"; exit 1; }
+  { echo "Użyj: bash opublikuj-wersje.sh 1.1.2 --test  albo  --publikuj '/pełna/ścieżka/do/zestawu'"; exit 1; }
 export GH_PAGER=cat
 gh auth status -h github.com
 odcisk() {

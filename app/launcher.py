@@ -10,29 +10,17 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from pathlib import Path
 
 import uvicorn
 
 from . import config, db, services as svc
 
 
-def _scheme():
-    s = db.get_settings()
-    cert, key = s.get("https_cert") or "", s.get("https_key") or ""
-    if cert and key and Path(cert).exists() and Path(key).exists():
-        return "https", cert, key
-    return "http", None, None
+EXIT_NEWER_DATABASE = 3  # ten sam kod w niezapominajka.service (bez ponawiania startu)
 
 
 def local_url():
-    scheme, _, _ = _scheme()
-    return f"{scheme}://localhost:{config.PORT}"
-
-
-def lan_url():
-    scheme, _, _ = _scheme()
-    return f"{scheme}://{svc.lan_address()}:{config.PORT}"
+    return f"{svc.RUN['scheme']}://localhost:{config.PORT}"
 
 
 def _port_busy():
@@ -42,12 +30,13 @@ def _port_busy():
 
 
 def _is_ours():
-    """Czy na porcie działa już Niezapominajka (np. druga próba uruchomienia)."""
+    """Czy na porcie działa już Niezapominajka (np. druga próba uruchomienia). Zapamiętuje, czy po HTTPS."""
     for scheme in ("http", "https"):
         try:
             import ssl
             ctx = ssl._create_unverified_context()
             with urllib.request.urlopen(f"{scheme}://127.0.0.1:{config.PORT}/manifest.webmanifest", timeout=2, context=ctx) as r:
+                svc.RUN["scheme"] = scheme
                 return config.APP_NAME.encode() in r.read(4000)
         except Exception:
             continue
@@ -56,7 +45,10 @@ def _is_ours():
 
 def make_server():
     db.init()
-    scheme, cert, key = _scheme()
+    cert, key, problem = svc.tls_files(db.get_settings())
+    svc.RUN.update(scheme="https" if cert else "http", problem=problem)
+    if problem:
+        print(f"UWAGA: HTTPS nie działa, program uruchomiono po HTTP. {problem}", file=sys.stderr)
     from .main import app
     kw = {}
     if cert:
@@ -70,7 +62,7 @@ def banner():
     lines = [f"{config.APP_NAME} {config.APP_VERSION}", f"Dane programu: {config.DATA_DIR}",
              f"Na tym komputerze: {local_url()}"]
     if config.HOST not in ("127.0.0.1", "localhost"):
-        lines.append(f"W sieci firmowej (telefon, inne komputery): {lan_url()}")
+        lines.append(f"W sieci firmowej (telefon, inne komputery): {svc.lan_url()}")
     return lines
 
 
@@ -82,7 +74,7 @@ def _message(title, text):
             return
         except Exception:
             pass
-    print(f"{title}: {text}")
+    print(f"{title}: {text}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- konsola
@@ -92,7 +84,11 @@ def run_console(open_browser=False):
         print(f"Port {config.PORT} jest zajęty. Program już działa albo port używa inny program. "
               f"Uruchom z opcją --port, np. --port 8080.")
         return 1
-    server = make_server()
+    try:
+        server = make_server()
+    except db.NewerDatabase as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_NEWER_DATABASE
     print()
     for line in banner():
         print("  " + line)
@@ -143,7 +139,11 @@ def run_desktop(open_browser=True):
         _message(config.APP_NAME, f"Port {config.PORT} jest zajęty przez inny program. "
                                   f"Uruchom Niezapominajkę z opcją --port, np. --port 8080.")
         return 1
-    server = make_server()
+    try:
+        server = make_server()
+    except db.NewerDatabase as exc:
+        _message(config.APP_NAME, str(exc))
+        return EXIT_NEWER_DATABASE
     t = threading.Thread(target=server.run, name="serwer", daemon=True)
     t.start()
     for _ in range(150):
@@ -192,7 +192,7 @@ def _tray(stop):
 
     def _show_address():
         _message(config.APP_NAME, "Adres dla telefonu i innych komputerów w sieci firmowej:\n\n"
-                 f"{lan_url()}\n\nNa telefonie otwórz go w przeglądarce i wybierz „Dodaj do ekranu głównego”.")
+                 f"{svc.lan_url()}\n\nNa telefonie otwórz go w przeglądarce i wybierz „Dodaj do ekranu głównego”.")
 
     def quit_app(icon, item):
         icon.visible = False
@@ -234,7 +234,7 @@ def _window(stop):
     e1.grid(column=1, row=2, columnspan=2, sticky="we", pady=2)
     ttk.Label(frm, text="Telefon / sieć firmowa:").grid(column=0, row=3, sticky="w")
     e2 = ttk.Entry(frm, width=36)
-    e2.insert(0, lan_url())
+    e2.insert(0, svc.lan_url())
     e2.configure(state="readonly")
     e2.grid(column=1, row=3, columnspan=2, sticky="we", pady=2)
     ttk.Label(frm, text=f"Dane: {config.DATA_DIR}", foreground="#65708A").grid(column=0, row=4, columnspan=3, sticky="w", pady=(6, 12))

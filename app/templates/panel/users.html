@@ -14,7 +14,7 @@
       <td><div class="row" style="flex-wrap:nowrap"><span class="avatar">{{ initials(u.full_name or u.username) }}</span>
         <span><strong>{{ u.username }}</strong><br><span class="muted xs">{{ u.full_name or "" }}{% if u.phone %} · {{ u.phone }}{% endif %}</span></span></div></td>
       <td data-l="Rola">{% if u.role == "owner" %}<span class="pill pill-owner">{{ icon("shield") }}Właściciel{% if u.is_primary %} główny{% endif %}</span>{% else %}<span class="pill">Użytkownik</span>{% endif %}
-        {% if not u.active %}<span class="pill pill-off">wyłączone</span>{% endif %}{% if u.locked %}<span class="pill pill-off">{{ icon("lock") }}zablokowane</span>{% endif %}{% if u.must_change_password %}<span class="pill">hasło tymczasowe</span>{% endif %}</td>
+        {% if not u.active %}<span class="pill pill-off">wyłączone</span>{% endif %}{% if u.must_change_password %}<span class="pill">hasło tymczasowe</span>{% endif %}</td>
       <td data-l="Uprawnienia" class="small">{% if u.role == "owner" %}pełny dostęp{% else %}
         {% set ns = namespace(any=false) %}
         {% for m, acts in u.perms.items() %}{% if acts.view %}{% set ns.any = true %}<div class="m-{{ m }}"><span class="mtag">{{ MODULES[m].label }}</span>

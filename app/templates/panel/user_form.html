@@ -18,9 +18,6 @@
     <form method="post" action="/panel/uzytkownicy/{{ u.id }}/2fa-reset" data-confirm="Wyłączyć logowanie dwuetapowe dla {{ u.username }} (np. po zgubieniu telefonu)? Użytkownik zostanie wylogowany." data-confirm-title="Logowanie dwuetapowe" data-confirm-ok="Wyłącz">
       <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon("shield") }}Wyłącz 2FA</button></form>
     {% endif %}
-    {% if u.locked %}
-    <form method="post" action="/panel/uzytkownicy/{{ u.id }}/odblokuj"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon("lock") }}Odblokuj</button></form>
-    {% endif %}
     {% if not u.is_primary and u.id != user.id %}{{ confirm_delete("/panel/uzytkownicy/%s/usun"|format(u.id), "Usuń konto", "Usunąć konto „" ~ u.username ~ "”? Wpisy w dzienniku zdarzeń pozostaną.") }}{% endif %}
   </div>{% endif %}
 </div>

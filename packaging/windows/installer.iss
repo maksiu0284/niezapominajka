@@ -1,7 +1,7 @@
 ; Niezapominajka – instalator Windows (Inno Setup 6)
 ; Budowa: ISCC packaging\windows\installer.iss  (po zbudowaniu folderu dist-win\Niezapominajka)
 #define AppName "Niezapominajka"
-#define AppVersion "1.1.1"
+#define AppVersion "1.1.2"
 #define AppPublisher "Maksymilian Staszewski"
 #define AppURL "https://github.com/maksiu0284/niezapominajka"
 #define AppPort "8000"

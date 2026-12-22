@@ -2,9 +2,13 @@
 import calendar
 import csv
 import io
+import os
+import secrets
 import shutil
 import sqlite3
+import ssl
 import zipfile
+from contextlib import closing
 from datetime import date, datetime, timedelta
 
 from . import config, db
@@ -326,24 +330,38 @@ def to_xlsx_sheets(sheets):
 
 # ---------- KOPIE ZAPASOWE ----------
 
+def _strip_sessions(conn):
+    """Kopia nie zawiera sesji: usuwa je razem ze śladami w wolnych stronach pliku."""
+    conn.execute("PRAGMA journal_mode = DELETE")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone():
+        conn.execute("DELETE FROM sessions")
+        conn.commit()
+        conn.execute("VACUUM")
+
+
 def create_backup(label="auto"):
     """Tworzy plik ZIP z bazą (spójna kopia SQLite) i załącznikami."""
     config.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     zip_path = config.BACKUP_DIR / f"kopia-{stamp}-{label}.zip"
-    tmp_db = config.BACKUP_DIR / f".tmp-{stamp}.db"
-    src = sqlite3.connect(config.DB_PATH)
-    dst = sqlite3.connect(tmp_db)
-    with dst:
-        src.backup(dst)
-    src.close()
-    dst.close()
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(tmp_db, config.DB_NAME)
-        for f in config.UPLOAD_DIR.glob("*"):
-            if f.is_file():
-                z.write(f, f"zalaczniki/{f.name}")
-    tmp_db.unlink(missing_ok=True)
+    tmp = config.BACKUP_DIR / f".tmp-{stamp}-{secrets.token_hex(4)}"
+    tmp_db, tmp_zip = tmp.with_name(tmp.name + ".db"), tmp.with_name(tmp.name + ".zip")
+    try:
+        with closing(sqlite3.connect(config.DB_PATH)) as src, closing(sqlite3.connect(tmp_db)) as dst:
+            src.backup(dst)
+            _strip_sessions(dst)
+        with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(tmp_db, config.DB_NAME)
+            for f in config.UPLOAD_DIR.glob("*"):
+                if f.is_file():
+                    z.write(f, f"zalaczniki/{f.name}")
+        os.replace(tmp_zip, zip_path)
+    finally:
+        for f in config.BACKUP_DIR.glob(tmp.name + "*"):
+            try:
+                f.unlink()
+            except OSError:
+                pass
     prune_backups()
     return zip_path
 
@@ -398,6 +416,37 @@ def lan_address():
 
 
 # ---------- AKTUALIZACJE ----------
+
+# Jak działa uruchomiony serwer. Ustawia launcher przy starcie; adresy w programie mają zgadzać się z serwerem,
+# a nie z ustawieniami zmienionymi później.
+RUN = {"scheme": "http", "problem": ""}
+
+
+def tls_files(settings):
+    """(certyfikat, klucz, problem). Bez działającej pary plików program startuje po HTTP."""
+    cert, key = settings.get("https_cert") or "", settings.get("https_key") or ""
+    if not cert or not key:
+        return None, None, ""
+    for path in (cert, key):
+        try:
+            with open(path, "rb"):
+                pass
+        except FileNotFoundError:
+            return None, None, f"Nie znaleziono pliku: {path}"
+        except OSError:
+            return None, None, f"Program nie może odczytać pliku: {path} (sprawdź uprawnienia i położenie)"
+    try:
+        # Klucz z hasłem dałby pytanie w konsoli i zatrzymał start – puste hasło zmienia je w błąd.
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key, password=lambda: "")
+    except (OSError, ValueError):
+        return None, None, "Certyfikat i klucz nie pasują do siebie, są uszkodzone albo klucz jest zabezpieczony hasłem."
+    return cert, key, ""
+
+
+def lan_url():
+    """Adres programu w sieci firmowej, zgodny z tym, jak działa serwer."""
+    return f"{RUN['scheme']}://{lan_address()}:{config.PORT}"
+
 
 def _version_tuple(v):
     out = []

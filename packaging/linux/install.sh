@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Niezapominajka – instalacja serwera (Debian / Ubuntu / inne z systemd)
 # Użycie: sudo ./install.sh [--port 8000]
+# Bez --port aktualizacja zostawia port z poprzedniej instalacji.
 set -euo pipefail
-PORT=8000
+UNIT=/etc/systemd/system/niezapominajka.service
+PORT=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --port) PORT="$2"; shift 2 ;;
+    --port) PORT="${2:-}"; shift; shift || true ;;
     *) echo "Nieznana opcja: $1"; exit 1 ;;
   esac
 done
+if [ -z "$PORT" ] && [ -f "$UNIT" ]; then
+  PORT="$(sed -n 's/^Environment="\{0,1\}NIEZAPOMINAJKA_PORT=\([0-9]\{1,5\}\).*/\1/p' "$UNIT" | tail -n 1)"
+fi
+PORT="${PORT:-8000}"
+if ! [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then echo "Nieprawidłowy port: $PORT"; exit 1; fi
 if [ "$(id -u)" -ne 0 ]; then echo "Uruchom przez sudo: sudo ./install.sh"; exit 1; fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEST=/opt/niezapominajka
@@ -24,7 +31,7 @@ cp -a "$HERE/uninstall.sh" "$HERE/LICENSE" "$HERE/README.md" "$DEST.new/" 2>/dev
 rm -rf "$DEST.old"; [ -d "$DEST" ] && mv "$DEST" "$DEST.old"
 mv "$DEST.new" "$DEST"; rm -rf "$DEST.old"
 mkdir -p "$DATA"; chown -R niezapominajka:niezapominajka "$DATA"; chmod 750 "$DATA"
-sed "s/NIEZAPOMINAJKA_PORT=8000/NIEZAPOMINAJKA_PORT=$PORT/" "$HERE/niezapominajka.service" > /etc/systemd/system/niezapominajka.service
+sed "s/NIEZAPOMINAJKA_PORT=8000/NIEZAPOMINAJKA_PORT=$PORT/" "$HERE/niezapominajka.service" > "$UNIT"
 systemctl daemon-reload
 systemctl enable --now niezapominajka
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then

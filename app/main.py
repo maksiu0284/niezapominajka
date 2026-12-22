@@ -5,6 +5,7 @@ Copyright (C) 2026 Maksymilian Staszewski <maksymilianstaszewski@gmail.com>
 Licencja: GNU AGPL-3.0 – https://github.com/maksiu0284/niezapominajka
 """
 import json
+import math
 import re
 import secrets
 import threading
@@ -58,7 +59,6 @@ def _worker():
 
 @asynccontextmanager
 async def lifespan(app):
-    db.init()
     security.burn_password_check("")  # przygotowuje hash porównawczy – pierwsze logowanie nie zdradza czasu
     threading.Thread(target=_worker, daemon=True).start()
     yield
@@ -120,7 +120,7 @@ templates.env.globals.update(
     APP_TAGLINE=config.APP_TAGLINE, HOMEPAGE=config.HOMEPAGE, SPONSOR_URL=config.SPONSOR_URL,
     AUTHOR=config.AUTHOR, AUTHOR_EMAIL=config.AUTHOR_EMAIL, USER_CHANNELS=config.USER_CHANNELS,
     update_available=svc.update_available, REMOTE_MODES=config.REMOTE_MODES,
-    lan_url=lambda: f"http://{svc.lan_address()}:{config.PORT}",
+    lan_url=svc.lan_url, https_problem=lambda: svc.RUN["problem"],
     LEAVE_KINDS=config.LEAVE_KINDS, FILE_CATEGORIES=config.FILE_CATEGORIES, history_kinds=hist.kinds, SECTIONS={**config.MODULES, **config.HISTORY_SECTIONS},
     history_custom=lambda module: svc.custom_fields(hist.section(module)), HISTORY_RESULTS=config.HISTORY_RESULTS, METER=config.METER, HISTORY_MODULES=config.HISTORY_MODULES,
 )
@@ -285,9 +285,10 @@ def int_or_none(value):
 
 def float_or_none(value):
     try:
-        return float(str(value).replace(",", ".").replace(" ", ""))
+        n = float(str(value).replace(",", ".").replace(" ", ""))
     except (TypeError, ValueError):
         return None
+    return n if math.isfinite(n) else None
 
 
 # ======================================================================
@@ -358,6 +359,18 @@ def attachments_for(module, object_id=None, term_id=None, history_id=None):
             "ORDER BY uploaded_at DESC",
             (module, object_id),
         )
+    return _mark_images(rows)
+
+
+def attachments_linked(module, object_id):
+    """Pliki wszystkich terminów i wpisów historii jednej karty (jednym zapytaniem)."""
+    return _mark_images(db.query(
+        "SELECT * FROM attachments WHERE term_id IN (SELECT term_id FROM service_history WHERE module=? AND object_id=?) "
+        "OR history_id IN (SELECT id FROM service_history WHERE module=? AND object_id=?) ORDER BY uploaded_at DESC",
+        (module, object_id, module, object_id)))
+
+
+def _mark_images(rows):
     for r in rows:
         r["is_image"] = _ext(r["original_name"]) in config.IMAGE_EXTENSIONS and (r["mime"] or "").startswith("image/")
     return rows
@@ -427,8 +440,9 @@ async def setup_company(request: Request):
         return go("/logowanie")
     form = await form_data(request)
     name = (form.get("company_name") or "").strip()
-    remind = int_or_none(form.get("remind_days")) or 30
-    urgent = int_or_none(form.get("urgent_days")) or 7
+    remind, urgent = int_or_none(form.get("remind_days")), int_or_none(form.get("urgent_days"))
+    remind = 30 if remind is None else remind
+    urgent = 7 if urgent is None else urgent
     errors = []
     if not name:
         errors.append("Podaj nazwę firmy.")
@@ -546,11 +560,6 @@ def _start_session(request, user):
     security.throttle_reset(client_ip(request))
     db.execute("UPDATE users SET last_login=?, failed_attempts=0, locked_until=NULL WHERE id=?",
                (db.now_str(), user["id"]))
-
-
-def _locked(user):
-    """Od wersji 1.0.2 konta nie są blokowane (ograniczenie działa wg adresu IP)."""
-    return None
 
 
 def _register_fail(user, request, reason):
@@ -824,7 +833,7 @@ async def profile_new_code(request: Request):
 #  PULPIT – PRZYPOMNIENIA
 # ======================================================================
 
-def _filtered_terms(c, module=None, view="todo", q="", mine=False, object_id=None):
+def _filtered_terms(c, module=None, view="todo", q="", mine=False, object_id=None, maps=None):
     where, params = svc.visible_terms_sql(c.user, c.perms)
     sql = f"SELECT * FROM terms WHERE {where}"
     if module:
@@ -844,7 +853,7 @@ def _filtered_terms(c, module=None, view="todo", q="", mine=False, object_id=Non
         sql += " AND status='done' ORDER BY done_date DESC, due_date DESC LIMIT 500"
     else:
         sql += " AND status='open' ORDER BY due_date"
-    terms = svc.enrich_terms(db.query(sql, params), c.settings)
+    terms = svc.enrich_terms(db.query(sql, params), c.settings, maps)
     if view == "todo":
         terms = [t for t in terms if t["status_key"] in ("overdue", "urgent", "soon")]
     elif view in ("overdue", "urgent", "soon"):
@@ -861,12 +870,13 @@ def _filtered_terms(c, module=None, view="todo", q="", mine=False, object_id=Non
 def dashboard(request: Request, widok: str = "todo", modul: str = "", q: str = "", moje: int = 0):
     c = ctx(request)
     module = modul if modul in config.MODULES else None
-    terms = _filtered_terms(c, module, widok, q.strip(), bool(moje))
-    all_open = _filtered_terms(c, None, "all")
+    maps = svc.name_maps()
+    terms = _filtered_terms(c, module, widok, q.strip(), bool(moje), maps=maps)
+    all_open = _filtered_terms(c, None, "all", maps=maps)
     counts = {k: sum(1 for t in all_open if t["status_key"] == k) for k in ("overdue", "urgent", "soon")}
     mine_count = 0
     if c.user["employee_id"]:
-        mine_count = sum(1 for t in _filtered_terms(c, None, "todo", mine=True))
+        mine_count = sum(1 for t in _filtered_terms(c, None, "todo", mine=True, maps=maps))
     no_code = c.is_owner and not c.user["recovery_hash"]
     visible_modules = [m for m in config.MODULES if c.can(m, "view")]
     return render(request, "dashboard.html", c, terms=terms, counts=counts, view=widok, module=module,
@@ -945,6 +955,16 @@ def parse_custom(module, form):
     return cvals, errors
 
 
+def _bosses(employee_id):
+    """Wszyscy przełożeni pracownika w górę. Kończy się także wtedy, gdy w starszych danych jest już pętla."""
+    boss = {e["id"]: e["supervisor_id"] for e in db.query("SELECT id, supervisor_id FROM employees")}
+    out, cur = [], boss.get(employee_id)
+    while cur and cur not in out:
+        out.append(cur)
+        cur = boss.get(cur)
+    return out
+
+
 def _parse_object_form(c, module, form, object_id=None):
     meta = config.MODULES[module]
     data, errors = {}, []
@@ -964,8 +984,11 @@ def _parse_object_form(c, module, form, object_id=None):
             val = raw or f.get("blank")
         if f["type"] == "employee" and val and not svc.get_object("employees", val):
             val = None
-        if f["name"] == "supervisor_id" and val and val == object_id:
-            errors.append("Pracownik nie może być swoim przełożonym.")
+        if f["name"] == "supervisor_id" and val and object_id:
+            if val == object_id:
+                errors.append("Pracownik nie może być swoim przełożonym.")
+            elif object_id in _bosses(val):
+                errors.append("Ten przełożony podlega pośrednio temu pracownikowi. Wybierz inną osobę.")
         if f.get("required") and val in (None, ""):
             errors.append(f"Pole „{f['label']}” jest wymagane.")
         if f["type"] == "email" and val and "@" not in val:
@@ -1181,7 +1204,7 @@ def _term_form_ctx(c, module, term, errors, objects=None):
         module=module, meta=config.MODULES[module], term=term, errors=errors,
         cats=svc.categories(module), employees=svc.employees_brief(),
         objects=[{"id": o["id"], "display": svc.object_display(module, o),
-                  "resp": svc.default_responsible(module, o["id"])}
+                  "resp": o["id"] if module == "employees" else o.get("responsible_employee_id")}
                  for o in (svc.all_objects(module) if config.MODULES[module]["has_objects"] else [])],
     )
 
@@ -1566,12 +1589,15 @@ async def notify_log(request: Request):
     if not c.can(t["module"], "notify"):
         raise HTTPException(403)
     channel = "SMS" if data.get("channel") == "sms" else "e-mail"
+    copied = data.get("mode") == "copy"
     term = svc.enrich_terms([t], c.settings)[0]
     recipient = str(data.get("recipient") or "")[:120]
     address = str(data.get("address") or "")[:120]
     c.audit("notify", t["module"], "termin", t["id"],
-            f"Powiadomienie {channel} do: {recipient} ({address}) – {term['display_title']}, {term['object_name']}",
-            None, {"kanał": channel, "odbiorca": recipient, "adres": address, "treść": str(data.get("text") or "")[:1000]})
+            (f"Skopiowano treść powiadomienia {channel}" + (f" do: {recipient} ({address})" if recipient else "") if copied
+             else f"Powiadomienie {channel} do: {recipient} ({address})")
+            + f" – {term['display_title']}, {term['object_name']}",
+            None, {"sposób": "skopiowanie treści" if copied else "otwarcie aplikacji", "kanał": channel, "odbiorca": recipient, "adres": address, "treść": str(data.get("text") or "")[:1000]})
     return {"ok": True}
 
 
@@ -1673,7 +1699,6 @@ def users_list(request: Request):
                         ORDER BY u.role DESC, u.username""")
     for u in users:
         u["perms"] = security.load_permissions(u)
-        u["locked"] = bool(_locked(u))
     return render(request, "panel/users.html", c, users=users)
 
 
@@ -1758,7 +1783,6 @@ def user_edit(request: Request, uid: int):
     u = db.one("SELECT * FROM users WHERE id=?", (uid,))
     if not u:
         raise HTTPException(404)
-    u["locked"] = bool(_locked(u))
     return render(request, "panel/user_form.html", c, **_user_form_ctx(c, u, []),
                   protected=_primary_protected(c, u), session_count=sessions.count_user_sessions(uid))
 
@@ -1870,17 +1894,6 @@ async def user_logout_all(request: Request, uid: int):
     return go(f"/panel/uzytkownicy/{uid}")
 
 
-@app.post("/panel/uzytkownicy/{uid}/odblokuj")
-async def user_unlock(request: Request, uid: int):
-    c = ctx(request)
-    c.require_owner()
-    await form_data(request)
-    db.execute("UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=?", (uid,))
-    c.audit("unlock", None, "konto", uid, "Odblokowano konto")
-    flash(request, "Konto odblokowane.")
-    return go(f"/panel/uzytkownicy/{uid}")
-
-
 @app.post("/panel/uzytkownicy/{uid}/usun")
 async def user_delete(request: Request, uid: int):
     c = ctx(request)
@@ -1895,6 +1908,7 @@ async def user_delete(request: Request, uid: int):
             flash(request, e, "error")
         return go(f"/panel/uzytkownicy/{uid}")
     db.execute("DELETE FROM users WHERE id=?", (uid,))
+    sessions.delete_user_sessions(uid)
     c.audit("delete", None, "konto", uid, f"Usunięto konto {u['username']}", u, None)
     flash(request, f"Usunięto konto {u['username']}.")
     return go("/panel/uzytkownicy")
@@ -2182,8 +2196,86 @@ CHANGE_LABELS = {
     "document_number": "Nr dokumentu", "notes": "Uwagi", "name": "Nazwa", "number": "Numer", "issued_on": "Data wydania",
     "returned_on": "Data zwrotu", "categories": "Kategorie", "valid_until": "Ważne do", "done_on": "Data wykonania",
     "kind": "Rodzaj", "meter": "Licznik", "description": "Opis", "contractor": "Wykonawca", "cost": "Koszt",
-    "invoice": "Nr faktury", "result": "Wynik", "photo": "Zdjęcie", "employee_id": "Pracownik",
+    "invoice": "Nr faktury", "result": "Wynik", "photo": "Zdjęcie", "photo_path": "Zdjęcie", "employee_id": "Pracownik",
 }
+# Dodatkowe nazwy w dzienniku zdarzeń (konta, ustawienia, pliki, listy w panelu).
+AUDIT_LABELS = {
+    "id": "Nr rekordu", "term_id": "Nr terminu", "object_id": "Nr karty", "previous_id": "Nr poprzedniego terminu",
+    "history_id": "Nr wpisu historii", "module": "Moduł", "done_by": "Wykonał", "created_by": "Dodał",
+    "uploaded_by": "Dodał", "created_at": "Dodano", "updated_at": "Zmieniono", "uploaded_at": "Dodano",
+    "username": "Login", "full_name": "Imię i nazwisko", "email": "E-mail", "phone": "Telefon", "role": "Rola",
+    "is_primary": "Główny właściciel", "active": "Aktywne", "must_change_password": "Wymagana zmiana hasła",
+    "recovery_created_at": "Kod odzyskiwania z dnia", "last_login": "Ostatnie logowanie",
+    "totp_secret": "Klucz logowania dwuetapowego", "totp_enabled": "Logowanie dwuetapowe",
+    "calendar_token": "Adres kalendarza", "notify_channel": "Powiadomienia automatyczne",
+    "original_name": "Plik", "stored_name": "Nazwa pliku na dysku", "mime": "Typ pliku", "size": "Rozmiar",
+    "sort": "Kolejność", "key": "Oznaczenie", "field_type": "Rodzaj pola", "required": "Pole wymagane",
+    "employees": "Pracownicy", "vehicles": "Pojazdy", "machines": "Maszyny", "terms": "Terminy",
+    "note": "Notatka", "uprawnienia": "Uprawnienia", "company_name": "Nazwa firmy", "urgent_days": "Pilne (dni przed terminem)",
+    "leave_carry_first": "Najpierw urlop zaległy", "setup_done": "Wdrożenie zakończone",
+    "template_sms": "Szablon SMS", "template_email_subject": "Szablon tematu e-maila", "template_email_body": "Szablon treści e-maila",
+    "update_check": "Sprawdzanie aktualizacji", "update_latest": "Najnowsza wersja", "update_url": "Adres nowej wersji",
+    "update_checked_at": "Ostatnie sprawdzenie aktualizacji", "program_version": "Wersja programu",
+    "notify_enabled": "Wysyłka automatyczna", "notify_hour": "Godzina wysyłki", "notify_last_run": "Ostatnia wysyłka",
+    "notify_stage_soon": "Przypomnienie „wkrótce”", "notify_stage_urgent": "Przypomnienie „pilne”",
+    "notify_stage_overdue": "Przypomnienie po terminie", "notify_repeat_days": "Powtarzanie po terminie (dni)",
+    "notify_digest_empty": "Zestawienie także bez terminów", "smtp_host": "Serwer poczty", "smtp_port": "Port poczty",
+    "smtp_security": "Szyfrowanie poczty", "smtp_user": "Login poczty", "smtp_password": "Hasło poczty",
+    "smtp_from": "Adres nadawcy", "smtp_from_name": "Nazwa nadawcy", "sms_provider": "Bramka SMS",
+    "smsapi_token": "Token SMSAPI", "smsapi_from": "Nadawca SMS", "smsapi_test": "SMSAPI – tryb testowy",
+    "android_mode": "Bramka w telefonie – tryb", "android_url": "Bramka w telefonie – adres",
+    "android_user": "Bramka w telefonie – login", "android_password": "Bramka w telefonie – hasło",
+    "remote_mode": "Dostęp zdalny", "public_url": "Adres publiczny", "https_cert": "Plik certyfikatu",
+    "https_key": "Plik klucza", "twofa_enabled": "Logowanie dwuetapowe",
+}
+YES_NO = {"is_primary", "active", "must_change_password", "totp_enabled", "required", "leave_carry_first", "setup_done",
+          "update_check", "notify_enabled", "notify_stage_soon", "notify_stage_urgent", "notify_stage_overdue",
+          "notify_digest_empty", "smsapi_test", "twofa_enabled"}
+VALUE_LABELS = {
+    "role": {"owner": "właściciel", "user": "użytkownik"}, "field_type": {"text": "tekst", "number": "liczba", "date": "data"},
+    "smtp_security": {"starttls": "STARTTLS", "ssl": "SSL/TLS", "none": "bez szyfrowania"},
+    "android_mode": {"local": "sieć firmowa", "cloud": "chmura"}, "sms_provider": config.SMS_PROVIDERS,
+    "remote_mode": config.REMOTE_MODES, "module": {k: m["label"] for k, m in {**config.MODULES, **config.HISTORY_SECTIONS}.items()},
+}
+
+
+def _employee_names():
+    return {e["id"]: f"{e['first_name']} {e['last_name']}" for e in svc.employees_brief()}
+
+
+def _readable(rows):
+    """Dziennik zdarzeń po polsku: nazwy pól i wartości. Zapis w bazie zostaje bez zmian."""
+    names = _employee_names()
+    users = {u["id"]: u["username"] for u in db.query("SELECT id, username FROM users")}
+    base = {**AUDIT_LABELS, **CHANGE_LABELS}
+    labels = {m: {**base, **{f["name"]: f["label"] for f in meta["fields"]}} if meta.get("fields") else base
+              for m, meta in config.MODULES.items()}
+
+    def value(key, v, module):
+        if v in (None, ""):
+            return v
+        if key in YES_NO:
+            return "tak" if str(v) == "1" else "nie"
+        if key in VALUE_LABELS:
+            return VALUE_LABELS[key].get(v, v)
+        if key in ("done_by", "created_by", "uploaded_by"):
+            return users.get(v, "usunięte konto")
+        if key == "size":
+            return svc.human_size(v)
+        if key == "kind" and module not in config.HISTORY_MODULES:
+            return v
+        return _change_value(key, v, names, module)
+
+    for r in rows:
+        m = r["module"]
+        lab = labels.get(m, base)
+        r["changes"] = [(lab.get(k, k), value(k, b, m), value(k, a, m)) for k, b, a in r["changes"]]
+        if isinstance(r["snapshot"], dict):
+            r["snapshot"] = [(lab.get(k, k), value(k, v, m)) for k, v in r["snapshot"].items()
+                             if v not in (None, "") and k not in ("password_hash", "recovery_hash")]
+    return rows
+
+
 CHANGE_SKIP = {"id", "term_id", "done_by", "created_by", "previous_id", "created_at", "updated_at", "object_id", "module"}
 
 
@@ -2213,7 +2305,7 @@ def object_changes(module, oid, limit, offset=0):
     rows = _with_changes(db.query("SELECT * FROM audit_log WHERE module=? AND object_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
                                   (module, oid, limit, offset)))
     labels = {**CHANGE_LABELS, **{f["name"]: f["label"] for f in config.MODULES[module]["fields"]}}
-    names = {e["id"]: f"{e['first_name']} {e['last_name']}" for e in svc.employees_brief()}
+    names = _employee_names()
     for r in rows:
         r["changes"] = [(labels.get(k, k), _change_value(k, b, names, module), _change_value(k, a, names, module))
                         for k, b, a in r["changes"] if k not in CHANGE_SKIP]
@@ -2229,7 +2321,7 @@ def audit_page(request: Request, od: str = "", do: str = "", uzytkownik: str = "
     per = 50
     strona = max(1, strona)
     total = db.one(f"SELECT COUNT(*) n FROM ({sql})", params)["n"]
-    rows = _with_changes(db.query(sql + f" LIMIT {per} OFFSET {(strona - 1) * per}", params))
+    rows = _readable(_with_changes(db.query(sql + f" LIMIT {per} OFFSET {(strona - 1) * per}", params)))
     users = [r["username"] for r in db.query("SELECT DISTINCT username FROM audit_log WHERE username IS NOT NULL ORDER BY username")]
     filters = dict(od=od, do=do, uzytkownik=uzytkownik, akcja=akcja, modul=modul, q=q)
     qs = "&".join(f"{k}={quote(str(v))}" for k, v in filters.items() if v)
@@ -2245,15 +2337,14 @@ def audit_export(request: Request, fmt: str, od: str = "", do: str = "", uzytkow
     if fmt not in ("csv", "xlsx"):
         raise HTTPException(404)
     sql, params = _audit_query(od, do, uzytkownik, akcja, modul, q)
-    rows = db.query(sql + " LIMIT 50000", params)
+    rows = _readable(_with_changes(db.query(sql + " LIMIT 50000", params)))
     headers = ["Data i godzina", "Użytkownik", "Operacja", "Moduł", "Rekord", "Opis", "Zmiany", "Adres IP"]
     out = []
     for r in rows:
-        ch = security.diff(r["before_json"], r["after_json"])
         out.append([r["ts"], r["username"], AUDIT_ACTIONS.get(r["action"], r["action"]),
                     config.MODULES.get(r["module"], {}).get("label", ""),
                     f"{r['record_type'] or ''} #{r['record_id']}" if r["record_id"] else (r["record_type"] or ""),
-                    r["description"], "; ".join(f"{k}: {b} → {a}" for k, b, a in ch) if r["action"] == "update" else "",
+                    r["description"], "; ".join(f"{k}: {'puste' if b in (None, '') else b} → {'puste' if a in (None, '') else a}" for k, b, a in r["changes"]),
                     r["ip"]])
     c.audit("export", None, "dziennik", None, f"Eksport dziennika zdarzeń ({fmt}, {len(out)} wierszy)")
     return _export_response(fmt, "dziennik-zdarzen", "Dziennik", headers, out)

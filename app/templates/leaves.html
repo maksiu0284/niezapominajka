@@ -7,6 +7,7 @@
   <div class="row"><span class="micon">{{ icon("sun") }}</span><div><h1>{{ "Urlopy" if perms.employees.view else "Moje urlopy" }}</h1><p class="sub">Stan na {{ year }} rok i kalendarz nieobecności</p></div></div>
   <div class="page-actions">
     <a class="btn" href="/eksport/urlopy.xlsx?rok={{ year }}">{{ icon("download") }}Excel</a>
+    <a class="btn" href="/eksport/urlopy.csv?rok={{ year }}">{{ icon("download") }}CSV</a>
     <a class="btn" href="/eksport/urlopy.ics?rok={{ year }}">{{ icon("calendar") }}Kalendarz .ics</a>
     {% if can_edit %}<a class="btn" href="/urlopy/limity?rok={{ year }}">{{ icon("sliders") }}Limity urlopów</a>
     <a class="btn btn-primary" href="/urlopy/nowy?wroc={{ back }}">{{ icon("plus") }}Dodaj urlop</a>{% endif %}
@@ -45,7 +46,7 @@
 </div>
 <p class="card card-pad small muted" id="leave-none" hidden>Brak pracowników pasujących do filtra.</p>
 <div class="legend">
-  {% for k, x in LEAVE_KINDS.items() if not x.restricted or can_edit or user.employee_id %}<span><i class="lk lk-{{ k }}">{{ x.code }}</i>{{ x.label }}</span>{% endfor %}
+  {% for k, x in LEAVE_KINDS.items() if not x.restricted or can_edit or k in shown_kinds %}<span><i class="lk lk-{{ k }}">{{ x.code }}</i>{{ x.label }}</span>{% endfor %}
   <span><i class="lk lk-wypoczynkowy plan">W</i>zaplanowany</span>
 </div>
 {% if holidays %}<p class="small mt-2"><strong>Święta:</strong> {% for d in holidays %}{{ d.iso|d }} – {{ d.holiday }}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}

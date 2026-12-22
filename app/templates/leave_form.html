@@ -44,7 +44,7 @@
   <div><button type="button" class="btn btn-sm btn-ghost" data-clear>{{ icon("x") }}Wyczyść zaznaczenie</button></div>
 
   <div class="field"><label for="note">Notatka</label><input type="text" name="note" id="note" maxlength="500" value="{{ v.note or '' }}">
-    <span class="hint">Widzą ją osoby z podglądem pracowników.</span></div>
+    <span class="hint">Widzą ją osoby z podglądem pracowników i sam pracownik.</span></div>
 
   <div class="recur-box stack" id="remind-box">
     <label class="check"><input type="checkbox" name="remind" value="1" {{ 'checked' if v.remind }} data-toggle-box="remind-fields">

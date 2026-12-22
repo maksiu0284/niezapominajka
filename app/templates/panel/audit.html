@@ -34,7 +34,7 @@
         {% endif %}
         {% if r.snapshot %}
         <details class="mt-2"><summary>Szczegóły</summary>
-          <div class="diff">{% for k, v in r.snapshot.items() if v not in (none, "") and k not in ("password_hash", "recovery_hash") %}<div><span class="k">{{ k }}:</span> {{ v }}</div>{% endfor %}</div>
+          <div class="diff">{% for k, v in r.snapshot %}<div><span class="k">{{ k }}:</span> {{ v }}</div>{% endfor %}</div>
         </details>
         {% endif %}
       </td>

@@ -163,7 +163,7 @@ def recent_log(limit=200):
 def base_url(s):
     if s.get("public_url"):
         return s["public_url"].rstrip("/")
-    return f"http://{svc.lan_address()}:{config.PORT}"
+    return svc.lan_url()
 
 
 def _system_sender(s):
@@ -237,7 +237,8 @@ def run_daily(trigger="auto", user=None):
 def _run(trigger, user):
     leave.close_past_terms()
     s = db.get_settings()
-    stats = {"sent": 0, "errors": 0}
+    stats = {"sent": 0, "errors": 0, "repeated": 0}
+    today = date.today().isoformat()
     has_mail, has_sms = email_configured(s), sms_configured(s)
     repeat = int(s.get("notify_repeat_days") or 0)
     stages_on = {k for k in ("soon", "urgent", "overdue") if s.get(f"notify_stage_{k}", "1") == "1"}
@@ -277,7 +278,16 @@ def _run(trigger, user):
                 if deliver("termin", "sms", rec_key, name, emp["phone"], t, subject, sms_text):
                     _mark(t["id"], rec_key, "sms", stage)
 
-    # 2) zestawienia dla użytkowników programu
+    # 2) zestawienia dla użytkowników programu – na dany adres najwyżej raz dziennie
+    db.execute("DELETE FROM digest_sent WHERE day<>?", (today,))
+
+    def digest(channel, u, name, address, subject, text, body=None):
+        key = (u["id"], channel, today, address.strip().lower())
+        if db.one("SELECT 1 FROM digest_sent WHERE user_id=? AND channel=? AND day=? AND address=?", key):
+            stats["repeated"] += 1
+        elif deliver("zestawienie", channel, f"user:{u['id']}", name, address, None, subject, text, body):
+            db.execute("INSERT OR IGNORE INTO digest_sent(user_id,channel,day,address) VALUES(?,?,?,?)", key)
+
     for u in db.query("SELECT * FROM users WHERE active=1 AND notify_channel!='none'"):
         perms = security.load_permissions(u)
         where, params = svc.visible_terms_sql(u, perms)
@@ -288,9 +298,9 @@ def _run(trigger, user):
         sms_text, subject, body = digest_messages(u, terms, s)
         name = u.get("full_name") or u["username"]
         if has_mail and _wants(u["notify_channel"], "email") and u.get("email"):
-            deliver("zestawienie", "email", f"user:{u['id']}", name, u["email"], None, subject, sms_text, body)
+            digest("email", u, name, u["email"], subject, sms_text, body)
         if has_sms and _wants(u["notify_channel"], "sms") and u.get("phone") and terms:
-            deliver("zestawienie", "sms", f"user:{u['id']}", name, u["phone"], None, subject, sms_text)
+            digest("sms", u, name, u["phone"], subject, sms_text)
 
     desc = f"Automatyczne powiadomienia ({'ręcznie' if trigger == 'manual' else 'o ustalonej godzinie'}): wysłano {stats['sent']}, błędów {stats['errors']}"
     security.audit(user, "notify_auto", None, "powiadomienia", None, desc)

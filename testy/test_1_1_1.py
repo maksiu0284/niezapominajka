@@ -26,12 +26,12 @@ def opcje(html, pole="h_kind"):
 def test_aktualizacja_z_110(tmp_path):
     dane = baza("1.1.0", tmp_path / "dane")
     with Serwer(dane) as s:
-        assert s.q("pragma user_version") == [(111,)]
+        assert s.q("pragma user_version") == [(112,)]
         # Wpis usunięty wcześniej przez użytkownika nie wraca, pozostałe są bez zmian.
         assert s.q("select module,kind,meter,cost from service_history order by id") == [
             ("machines", "opony", 900, 400.0), ("vehicles", "naprawa", 120000, 250.0)]
         assert s.q("select days from leave_limits") == [(26,)]
-        assert len(list((dane / "kopie").glob("*przed-1.1.1*"))) == 1
+        assert len(list((dane / "kopie").glob("*przed-1.1.2*"))) == 1
         # „Opony” znikają z listy maszyn, ale stary wpis zachowuje nazwę i da się go zmienić.
         c = Klient(s, "szef")
         assert "opony" in opcje(c.get("/m/vehicles/1/historia/nowy").text)
@@ -45,7 +45,7 @@ def test_aktualizacja_z_110(tmp_path):
         c.post("/panel/rodzaje", {"action": "delete", "module": "history_vehicles",
                                   "id": s.q("select id from history_kinds where module='vehicles' and key='naprawa'")[0][0]})
     with Serwer(dane) as s:  # kolejny start: bez nowej kopii i bez przywracania usuniętych rodzajów
-        assert len(list((dane / "kopie").glob("*przed-1.1.1*"))) == 1
+        assert len(list((dane / "kopie").glob("*przed-1.1.2*"))) == 1
         assert s.q("select count(*) from history_kinds where module='vehicles' and key='naprawa'") == [(0,)]
         assert s.q("select count(*) from service_history") == [(2,)]
 

@@ -5,7 +5,7 @@ export GH_PAGER=cat
 repo=maksiu0284/niezapominajka
 tryb=${1:-}
 tag=${2:-}
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Użyj: bash packaging/budowanie.sh start|status v1.1.1"; exit 1; }
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Użyj: bash packaging/budowanie.sh start|status v1.1.2"; exit 1; }
 api="repos/$repo/actions/workflows/wydanie.yml"
 echo "Zadania: https://github.com/$repo/actions/workflows/wydanie.yml"
 case "$tryb" in
@@ -27,7 +27,7 @@ case "$tryb" in
     gh api "$api/runs?per_page=100" --jq '.workflow_runs[] | [.display_title, .status, (.conclusion // "-"), .html_url] | @tsv' |
       awk -v t="$tag" '$1=="Niezapominajka" && $2==t {print; n++} END{if(!n) print "Brak widocznego uruchomienia dla " t}'
     exit 0 ;;
-  *) echo "Użyj: bash packaging/budowanie.sh start|status v1.1.1"; exit 1 ;;
+  *) echo "Użyj: bash packaging/budowanie.sh start|status v1.1.2"; exit 1 ;;
 esac
 echo "Sprawdzam, czy GitHub zarejestrował zadanie „$tytul” (do 90 s)."
 for ((i=0;i<19;i++)); do
