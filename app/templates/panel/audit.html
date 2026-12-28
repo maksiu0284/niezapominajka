@@ -29,12 +29,12 @@
         {% if r.module %}<br><span class="xs m-{{ r.module }}" style="color:var(--m)">{{ MODULES[r.module].label if r.module in MODULES else r.module }}</span>{% endif %}</td>
       <td data-l="Opis">{{ r.description }}
         {% if r.changes %}
-        <div class="diff">{% for k, b, a in r.changes[:12] %}<div><span class="k">{{ k }}:</span> <del>{{ b if b not in (none, "") else "puste" }}</del> → <ins>{{ a if a not in (none, "") else "puste" }}</ins></div>{% endfor %}
+        <div class="diff">{% for k, b, a in r.changes[:12] %}<div><span class="k">{{ k }}:</span> <del>{{ b|wartosc if b not in (none, "") else "puste" }}</del> → <ins>{{ a|wartosc if a not in (none, "") else "puste" }}</ins></div>{% endfor %}
           {% if r.changes|length > 12 %}<div class="muted">… i {{ r.changes|length - 12 }} więcej</div>{% endif %}</div>
         {% endif %}
         {% if r.snapshot %}
         <details class="mt-2"><summary>Szczegóły</summary>
-          <div class="diff">{% for k, v in r.snapshot %}<div><span class="k">{{ k }}:</span> {{ v }}</div>{% endfor %}</div>
+          <div class="diff">{% for k, v in r.snapshot %}<div><span class="k">{{ k }}:</span> {{ v|wartosc }}</div>{% endfor %}</div>
         </details>
         {% endif %}
       </td>

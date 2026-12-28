@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, count with context %}
+{% block title %}Zgłoszenia usterek{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Zgłoszenia usterek</h1><p class="sub">Pojazdy i maszyny</p></div></div>
+<div class="row mb-2">
+  <a class="btn btn-sm {{ 'btn-primary' if not cur_status }}" href="/zgloszenia">Wszystkie</a>
+  {% for k, l in statuses.items() %}<a class="btn btn-sm {{ 'btn-primary' if cur_status == k }}" href="/zgloszenia?status={{ k }}">{{ l }}</a>{% endfor %}
+</div>
+{% if rows %}
+<div class="card table-wrap"><table class="table resp">
+  <thead><tr><th>Zgłoszono</th><th>Dotyczy</th><th>Opis</th><th>Status</th><th>Zgłosił(a)</th></tr></thead>
+  <tbody>{% for r in rows %}<tr><td data-l="Zgłoszono">{{ r.created_at[:10]|d }}</td>
+    <td data-l="Dotyczy">{{ MODULES[r.module].single }}: {{ r.object_name }}</td>
+    <td data-l="Opis"><a href="/zgloszenia/{{ r.id }}">{{ r.description|truncate(80) }}</a></td>
+    <td data-l="Status"><span class="pill dstat-{{ r.status }}">{{ r.status_label }}</span></td>
+    <td data-l="Zgłosił(a)">{{ r.reporter_name or "—" }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="card empty"><p>Brak zgłoszeń.</p></div>{% endif %}
+{% set mine = acc.reportable() %}
+{% if mine %}
+<section class="section">
+  <div class="section-head"><h2>Zgłoś usterkę</h2></div>
+  <div class="card table-wrap"><table class="table resp"><tbody>
+  {% for m, o in mine %}<tr><td>{{ MODULES[m].single }}</td><td><a href="/m/{{ m }}/{{ o.id }}#usterki">{{ o.registration or o.name or o.inventory_number or ("#" ~ o.id) }}</a></td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+{% endblock %}

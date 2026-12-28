@@ -1,0 +1,17 @@
+{# Zgłoszenia usterek na pełnej karcie pojazdu/maszyny. #}
+<section class="section" id="usterki">
+  <div class="section-head"><h2>Zgłoszenia usterek{{ count(extra.defects|length) }}</h2>
+    {% if acc.defects_menu() %}<a class="small" href="/zgloszenia">Wszystkie zgłoszenia</a>{% endif %}</div>
+  {% if extra.defects %}
+  <div class="card table-wrap"><table class="table resp">
+    <thead><tr><th>Zgłoszono</th><th>Opis</th><th>Status</th><th>Zgłosił(a)</th></tr></thead>
+    <tbody>{% for r in extra.defects %}<tr><td data-l="Zgłoszono">{{ r.created_at[:10]|d }}</td>
+      <td data-l="Opis"><a href="/zgloszenia/{{ r.id }}">{{ r.description|truncate(80) }}</a></td>
+      <td data-l="Status"><span class="pill dstat-{{ r.status }}">{{ r.status_label }}</span></td>
+      <td data-l="Zgłosił(a)">{{ r.reporter_name or "—" }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="card card-pad"><p class="small muted">Brak zgłoszeń.</p></div>{% endif %}
+  {% if acc.can_report(module, obj) %}
+  <details class="card card-pad mt-2"><summary>{{ icon("alert") }} Zgłoś usterkę</summary>
+    {% set meter = METER[module] %}{% include "parts/defect_form.html" %}</details>
+  {% endif %}
+</section>

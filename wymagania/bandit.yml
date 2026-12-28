@@ -1,0 +1,10 @@
+# Bandit – reguły pominięte po przejrzeniu każdego wystąpienia (1.2.0):
+# B404/B603/B606/B607: program świadomie uruchamia tailscale/xdg-open z listą argumentów (bez powłoki).
+# B608: zapytania SQL składane wyłącznie z nazw tabel/kolumn ze stałych list programu i znaków „?”;
+#       wartości od użytkownika zawsze idą jako parametry.
+# B105/B106/B107: nazwy pól i komunikaty zawierające słowo „password/hasło”, nie zaszyte hasła.
+# B104: nasłuch na 0.0.0.0 jest celowy (telefony w sieci firmowej); --host 127.0.0.1 / --tylko-lokalnie to zmienia.
+# B110: w kilku miejscach błąd poboczny (np. komunikat w oknie, alert e-mail) nie może zatrzymać programu.
+# B310: urlopen tylko dla stałych adresów https (GitHub, SMSAPI) i adresu bramki SMS z panelu właściciela.
+# B323: sprawdzenie, czy na porcie 127.0.0.1 działa już ten program (własny certyfikat).
+skips: ['B404', 'B603', 'B606', 'B607', 'B608', 'B105', 'B106', 'B107', 'B104', 'B110', 'B310', 'B323']

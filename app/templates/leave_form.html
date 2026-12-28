@@ -15,8 +15,8 @@
         {% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if v.employee_id == e.id }}>{{ e.last_name }} {{ e.first_name }}</option>{% endfor %}</select></div>
     <div class="field"><label for="kind">Rodzaj <span class="req">*</span></label>
       <select name="kind" id="kind">
-        <optgroup label="Odliczane od limitu">{% for k, x in LEAVE_KINDS.items() if x.limit %}<option value="{{ k }}" {{ 'selected' if v.kind == k }}>{{ x.label }}</option>{% endfor %}</optgroup>
-        <optgroup label="Poza limitem">{% for k, x in LEAVE_KINDS.items() if not x.limit %}<option value="{{ k }}" {{ 'selected' if v.kind == k }} {{ 'data-restricted' if x.restricted }}>{{ x.label }}</option>{% endfor %}</optgroup></select></div>
+        <optgroup label="Odliczane od limitu">{% for k, x in kinds.items() if x.limit %}<option value="{{ k }}" {{ 'selected' if v.kind == k }}>{{ x.label }}</option>{% endfor %}</optgroup>
+        <optgroup label="Poza limitem">{% for k, x in kinds.items() if not x.limit %}<option value="{{ k }}" {{ 'selected' if v.kind == k }} {{ 'data-restricted' if x.restricted }}>{{ x.label }}</option>{% endfor %}</optgroup></select></div>
   </div>
 
   <div class="field">

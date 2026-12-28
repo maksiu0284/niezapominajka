@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, panel_tabs, errors_box, reauth with context %}
+{% block title %}HTTPS w sieci lokalnej{% endblock %}
+{% macro confirm(prefix) %}
+<div class="reauth card card-pad mt-2">
+  <p class="small">{{ icon("lock") }} Potwierdź swoim hasłem i kodem z aplikacji uwierzytelniającej.</p>
+  <div class="form-grid">
+    <div class="field"><label for="{{ prefix }}-pw">Twoje hasło</label><input type="password" name="confirm_password" id="{{ prefix }}-pw" autocomplete="current-password" required></div>
+    <div class="field"><label for="{{ prefix }}-code">Kod 2FA</label><input name="confirm_code" id="{{ prefix }}-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required></div>
+  </div>
+</div>
+{% endmacro %}
+{% block content %}
+<div class="page-head"><div><h1>HTTPS w sieci lokalnej</h1><p class="sub">Szyfrowane połączenie telefonów i komputerów w sieci firmowej, bez Tailscale i Cloudflare.</p></div></div>
+{{ panel_tabs("https") }}
+{{ errors_box(errors) }}
+{% if only_local %}
+<div class="notice">{{ icon("info") }}<span class="grow">Program słucha tylko na tym komputerze (127.0.0.1, opcja <code>--tylko-lokalnie</code>). HTTPS w sieci lokalnej zadziała dopiero po zmianie na całą sieć (serwer Linux: <code>sudo ./install.sh --cala-siec</code>). Przy samym Tailscale lub Cloudflare nie jest potrzebny.</span></div>
+{% endif %}
+
+{% if info.mode != "off" and not info.active %}
+<div class="notice notice-warn">{{ icon("alert") }}<span class="grow"><strong>HTTPS nie działa.</strong> {{ info.problem or "Nasłuch HTTPS nie jest uruchomiony." }}
+  {% if info.required %}Z innych urządzeń program jest teraz niedostępny – zwykłe HTTP nie zostało przywrócone.{% else %}Z sieci działa tylko zwykłe HTTP.{% endif %}
+  Na komputerze z programem możesz też użyć polecenia <code>--napraw-https</code> albo <code>--wylacz-https</code>; na serwerze bez ekranu: <code>sudo niezapominajka-https napraw</code> albo <code>sudo niezapominajka-https wylacz</code>. Panel serwera otworzysz z innego komputera przez tunel <code>ssh -L 8001:localhost:{{ http_port }} UZYTKOWNIK@ADRES</code> i adres <code>http://localhost:8001/panel/https</code>.</span></div>
+<form method="post" action="/panel/https/napraw" class="card card-pad form mt-2">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="small">Naprawa wystawia nowy certyfikat serwera z obecnego urzędu (telefony nie wymagają zmian) i uruchamia HTTPS ponownie. Gdy port jest zajęty, zmień go niżej.</p>
+  {{ reauth() }}
+  <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("repeat") }}Napraw HTTPS</button></div>
+</form>
+{% endif %}
+
+<div class="grid grid-3 mt-4" style="margin-bottom:var(--space-5)">
+  <div class="card card-pad"><p class="muted small">Stan</p><p>{% if info.mode == "off" %}<span class="pill">wyłączony</span>{% elif info.active %}<span class="pill pill-owner">działa</span>{% else %}<span class="pill pill-off">nie działa</span>{% endif %} <span class="xs">{{ {"off": "", "local": "urząd programu", "manual": "własny certyfikat"}[info.mode] }}</span></p></div>
+  <div class="card card-pad"><p class="muted small">Adres HTTPS dla sieci</p><p>{% if https_url %}<code>{{ https_url }}</code>{% else %}<span class="muted small">port {{ info.port }}</span>{% endif %}</p></div>
+  <div class="card card-pad"><p class="muted small">Zwykłe HTTP z sieci (port {{ http_port }})</p><p>{% if info.required %}<span class="pill pill-owner">zamknięte – tylko instrukcja</span>{% else %}<span class="pill pill-off">działa – bez szyfrowania</span>{% endif %}</p></div>
+</div>
+
+{% if info.mode == "off" %}
+<form method="post" action="/panel/https/wlacz" class="card card-pad form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>Włącz HTTPS w sieci lokalnej</h2>
+  <p class="small">Program utworzy własny urząd certyfikacji i certyfikat serwera – na tym komputerze, bez instalowania czegokolwiek w jego systemie (certyfikat instaluje się tylko na telefonach i komputerach, które łączą się z programem). Na serwerze bez ekranu to samo robi <code>sudo niezapominajka-https wlacz</code>. Urząd może podpisywać wyłącznie adresy prywatne (192.168.x.x, 10.x.x.x, 172.16–31.x.x, 100.64–127.x.x), nazwy lokalne (.local, .lan, .internal, .home.arpa) i nazwy tego serwera – nie podszyje się pod żadną inną stronę. Nie może też tworzyć innych urzędów.</p>
+  {% if info.ca %}<p class="small">{{ icon("check") }} Urząd już istnieje (odcisk niżej) – telefony, które mają jego certyfikat, nie wymagają zmian.</p>{% endif %}
+  <h3 class="mt-2">Certyfikat obejmie</h3>
+  <ul class="small">
+    {% for n in info.planned.dns %}<li><code>{{ n }}</code></li>{% endfor %}
+    {% for n in info.planned.ip %}<li><code>{{ n }}</code></li>{% endfor %}
+  </ul>
+  <p class="xs muted">Nazwy i adresy dopisane w Panel → Ustawienia → Bezpieczeństwo („Dozwolone adresy”) też trafią do certyfikatu. Nazwy publiczne, np. własna domena, wchodzą tylko wtedy, gdy są dopisane przed utworzeniem urzędu.</p>
+  <div class="form-grid">
+    <div class="field"><label for="https_port">Port HTTPS</label><input type="number" name="https_port" id="https_port" min="1024" max="65535" value="{{ port_value }}"><span class="hint">Domyślnie 8443. Port {{ http_port }} zostaje: na tym komputerze i w pierwszym kroku także w sieci.</span></div>
+  </div>
+  <p class="xs muted">Zalecany stały adres IP komputera z programem (np. rezerwacja DHCP w routerze). Po zmianie adresu program sam wystawi nowy certyfikat, ale telefony muszą otworzyć nowy adres.</p>
+  {{ confirm("wl") }}
+  <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("lock") }}Włącz HTTPS w sieci lokalnej</button></div>
+</form>
+{% else %}
+
+{% if info.ca %}
+<section class="card card-pad stack">
+  <h2>{{ icon("shield") }} Certyfikat dla telefonów i komputerów</h2>
+  <p class="small">Na każdym urządzeniu zainstaluj raz <strong>publiczny</strong> certyfikat urzędu. Przed instalacją porównaj odcisk SHA-256 z tym ekranem (na serwerze bez ekranu ten sam odcisk pokazuje <code>sudo niezapominajka-https status</code>):</p>
+  <div class="code-box" id="ca-fp" style="word-break:break-all">{{ info.ca.fingerprint }}</div>
+  <div class="grid grid-2" style="align-items:start">
+    <div class="stack">
+      <p class="small">Na telefonie zeskanuj kod albo otwórz <code>{{ help_url }}</code> – strona poprowadzi przez instalację (Android i Windows).</p>
+      <div class="row"><a class="btn btn-sm" href="/https/ca.crt">{{ icon("download") }}Pobierz certyfikat urzędu</a><a class="btn btn-sm" href="/https" target="_blank" rel="noopener">{{ icon("info") }}Instrukcja</a></div>
+      <p class="xs muted">Urząd ważny do {{ info.ca.until.strftime("%d.%m.%Y") }} ({{ info.ca.days }} dni). Przypomnienie przyjdzie 90, 30 i 7 dni przed końcem.</p>
+      {% if info.server %}<p class="xs muted">Certyfikat serwera ważny do {{ info.server.until.strftime("%d.%m.%Y") }}; program odnawia go sam 30 dni przed końcem i po zmianie adresu komputera. Obejmuje: {{ info.server.names|join(", ") }}.</p>{% endif %}
+      {% if info.outside %}<p class="xs">{{ icon("alert") }} Poza ograniczeniami urzędu (nie trafią do certyfikatu): {{ info.outside|join(", ") }}. Potrzebny byłby nowy urząd.</p>{% endif %}
+    </div>
+    {% if qr %}<div class="qr" aria-label="Kod QR z adresem instrukcji">{{ qr|safe }}</div>{% endif %}
+  </div>
+</section>
+{% elif info.mode == "manual" %}
+<section class="card card-pad stack">
+  <h2>Własny certyfikat</h2>
+  {% if info.manual and info.manual.problem %}<p class="small">{{ icon("alert") }} {{ info.manual.problem }}</p>
+  {% elif info.manual %}<p class="small">Ważny do {{ info.manual.until.strftime("%d.%m.%Y") }} ({{ info.manual.days }} dni). Przypomnienie przyjdzie 90, 30 i 7 dni przed końcem. Nazwy: {{ info.manual.names|join(", ") }}.</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="card card-pad stack mt-4">
+  <h2>Krok 2: Wymagaj HTTPS</h2>
+  {% if info.required %}
+  <p class="small">{{ icon("check") }} Wymagany HTTPS. Zwykłe HTTP z sieci (port {{ http_port }}) pokazuje tylko instrukcję i certyfikat publiczny – nie przyjmuje logowania, formularzy ani adresów kalendarza. Na tym komputerze <code>http://localhost:{{ http_port }}</code> działa dalej (Tailscale, Cloudflare, naprawa).</p>
+  <form method="post" action="/panel/https/wymagaj" class="form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="off">
+    {{ confirm("wo") }}
+    <div class="form-actions"><button class="btn" type="submit">{{ icon("x") }}Przestań wymagać HTTPS</button></div></form>
+  {% else %}
+  <div class="notice notice-warn">{{ icon("alert") }}<span class="grow">Oba adresy działają równolegle. Hasła wpisywane przez zwykłe HTTP (<code>http://…:{{ http_port }}</code>) nadal idą przez sieć bez szyfrowania.</span></div>
+  <p class="small">Gdy telefony i komputery mają już certyfikat, włącz wymóg HTTPS. Zwykłe HTTP z sieci zostanie zamknięte, a sesje założone przez HTTP – zakończone.</p>
+  {% if owner_tested %}<p class="small">{{ icon("check") }} Właściciel połączył się przez HTTPS z innego urządzenia ({{ owner_tested }}).</p>
+  {% else %}<p class="small">{{ icon("info") }} Najpierw zaloguj się jako właściciel przez <code>{{ https_url or "adres HTTPS" }}</code> z innego urządzenia (np. z telefonu z zainstalowanym certyfikatem). Dopiero wtedy przycisk zadziała – to chroni przed zamknięciem sobie dostępu.</p>{% endif %}
+  <form method="post" action="/panel/https/wymagaj" class="form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="on">
+    {{ confirm("wy") }}
+    <div class="form-actions"><button class="btn btn-primary" type="submit" {{ "disabled" if not owner_tested or not info.active }}>{{ icon("lock") }}Wymagaj HTTPS</button></div></form>
+  {% endif %}
+</section>
+
+<div class="grid grid-2 mt-4" style="align-items:start">
+  <form method="post" action="/panel/https/port" class="card card-pad form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2>Port HTTPS</h2>
+    <div class="field"><label for="https_port2">Port</label><input type="number" name="https_port" id="https_port2" min="1024" max="65535" value="{{ port_value }}"></div>
+    <p class="xs muted">Po zmianie telefony muszą otworzyć nowy adres; certyfikat zostaje ten sam. W zaporze otwórz nowy port tylko dla sieci prywatnej.</p>
+    {{ reauth() }}
+    <div class="form-actions"><button class="btn" type="submit">{{ icon("check") }}Zmień port</button></div>
+  </form>
+  {% if info.mode == "local" %}
+  <form method="post" action="/panel/https/odnow" class="card card-pad form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2>Odnów certyfikat serwera</h2>
+    <p class="small">Zwykle niepotrzebne – program robi to sam. Telefony nie wymagają zmian.</p>
+    {{ reauth() }}
+    <div class="form-actions"><button class="btn" type="submit">{{ icon("repeat") }}Odnów teraz</button></div>
+  </form>
+  {% endif %}
+</div>
+
+{% if info.mode == "local" %}
+<form method="post" action="/panel/https/nowy-urzad" class="card card-pad form mt-4">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>Utwórz nowy urząd</h2>
+  <p class="small">{{ icon("alert") }} Używaj, gdy urząd wygasa albo podejrzewasz wyciek. Stary certyfikat <strong>nadal jest zaufany</strong> na każdym urządzeniu, dopóki go tam nie usuniesz (instrukcja usuwania jest na stronie dla telefonu). Wszystkie urządzenia muszą zainstalować nowy certyfikat.</p>
+  <label class="check"><input type="checkbox" name="zrozumialem" value="1"> Rozumiem – usunę stary certyfikat i zainstaluję nowy na wszystkich urządzeniach.</label>
+  {{ confirm("nu") }}
+  <div class="form-actions"><button class="btn btn-danger" type="submit">{{ icon("repeat") }}Utwórz nowy urząd</button></div>
+</form>
+{% endif %}
+
+<form method="post" action="/panel/https/wylacz" class="card card-pad form mt-4">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>Wyłącz HTTPS</h2>
+  <p class="small">Program w sieci wróci do zwykłego HTTP (hasła bez szyfrowania). Certyfikat urzędu zostaje na dysku.</p>
+  {{ confirm("wh") }}
+  <div class="form-actions"><button class="btn" type="submit">{{ icon("x") }}Wyłącz HTTPS</button></div>
+</form>
+{% endif %}
+
+<details class="card card-pad mt-6">
+  <summary class="small">Własny certyfikat (zaawansowane – np. z firmowego urzędu)</summary>
+  <form method="post" action="/panel/https/wlasny" class="form mt-2">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="form-grid">
+      <div class="field"><label for="https_cert">Plik certyfikatu (.pem / .crt)</label><input type="text" name="https_cert" id="https_cert" value="{{ settings.https_cert }}"></div>
+      <div class="field"><label for="https_key">Plik klucza (.key, bez hasła)</label><input type="text" name="https_key" id="https_key" value="{{ settings.https_key }}"></div>
+      <div class="field"><label for="https_port3">Port HTTPS</label><input type="number" name="https_port" id="https_port3" min="1024" max="65535" value="{{ port_value }}"></div>
+    </div>
+    <p class="xs muted">Pliki musi móc odczytać konto programu (serwer Linux: użytkownik <code>niezapominajka</code>, np. folder <code>/etc/niezapominajka</code> z prawami 0640). Klucz własnego certyfikatu pozostaje w Twoim pliku – chroń go prawami dostępu. Program nie wraca po cichu do HTTP, gdy plik zniknie.</p>
+    {{ confirm("wc") }}
+    <div class="form-actions"><button class="btn" type="submit">{{ icon("check") }}Użyj własnego certyfikatu</button></div>
+  </form>
+</details>
+{% endblock %}

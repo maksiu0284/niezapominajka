@@ -8,13 +8,13 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Niezapominajka">
-<title>{% block title %}{{ APP_NAME }}{% endblock %} · {{ settings.company_name or APP_NAME }}</title>
+<title>{% block title %}{{ APP_NAME }}{% endblock %} · {{ (settings.company_name if user) or APP_NAME }}</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/static/icons/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
-<link rel="stylesheet" href="/static/css/app.css?v={{ APP_VERSION }}">
-<script src="/static/js/theme.js?v={{ APP_VERSION }}"></script>
+<link rel="stylesheet" href="/static/css/app.css?v={{ ASSET_V }}">
+<script src="/static/js/theme.js?v={{ ASSET_V }}"></script>
 </head>
 <body data-csrf="{{ csrf }}">
 {% set any_add = perms and (perms.values()|selectattr("add")|list|length > 0) %}
@@ -23,7 +23,7 @@
   <aside class="sidebar" id="sidebar" aria-label="Menu główne">
     <a class="brand" href="/">
       <span class="brand-mark"><img src="/static/icons/icon-192.png" alt="" width="36" height="36"></span>
-      <span class="brand-text"><strong>{{ APP_NAME }}</strong><span>{{ settings.company_name }}</span></span>
+      <span class="brand-text"><strong>{{ APP_NAME }}</strong><span>{{ settings.company_name if user }}</span></span>
     </a>
     <nav class="nav">
       <a href="/" class="{{ 'active' if path == '/' }}">{{ icon("home") }}Pulpit</a>
@@ -32,6 +32,7 @@
       {% endif %}
       {% if any_add %}<a href="/terminy/nowy" class="{{ 'active' if path == '/terminy/nowy' }}">{{ icon("plus") }}Dodaj termin</a>{% endif %}
       {% if perms and (perms.employees.view or user.employee_id) %}<a href="/urlopy" class="{{ 'active' if path.startswith('/urlopy') }}">{{ icon("sun") }}{{ "Urlopy" if perms.employees.view else "Moje urlopy" }}</a>{% endif %}
+      {% if acc and acc.defects_menu() %}<a href="/zgloszenia" class="{{ 'active' if path.startswith('/zgloszenia') }}">{{ icon("wrench") }}Usterki</a>{% endif %}
       {% if perms %}
       <div class="nav-label">Moduły</div>
       {% for key, m in MODULES.items() if perms[key].view %}
@@ -75,8 +76,8 @@
       {% if is_owner and update_available(settings) %}
       <div class="notice no-print">{{ icon("download") }}<span class="grow">Dostępna jest nowa wersja {{ APP_NAME }} {{ settings.update_latest }} (masz {{ APP_VERSION }}).</span><a class="btn btn-sm" href="{{ settings.update_url or HOMEPAGE }}" target="_blank" rel="noopener">Pobierz</a></div>
       {% endif %}
-      {% if is_owner and settings.https_cert and https_problem() %}
-      <div class="notice notice-warn no-print">{{ icon("alert") }}<span class="grow">HTTPS nie działa, program uruchomiono po zwykłym HTTP. {{ https_problem() }}</span><a class="btn btn-sm" href="/panel/dostep-zdalny">Dostęp zdalny</a></div>
+      {% if is_owner and https_mode(settings) != "off" and https_problem() %}
+      <div class="notice notice-warn no-print">{{ icon("alert") }}<span class="grow">HTTPS nie działa: {{ https_problem() }} {% if settings.https_require == "1" %}Z innych urządzeń program jest niedostępny.{% else %}Z sieci działa tylko zwykłe HTTP.{% endif %}</span><a class="btn btn-sm" href="/panel/https">Napraw</a></div>
       {% endif %}
       {% if flashes %}
       <div class="flashes" role="status">
@@ -86,7 +87,7 @@
       </div>
       {% endif %}
       {% block content %}{% endblock %}
-      <p class="footer-note no-print">{{ APP_NAME }} {{ APP_VERSION }} · <a href="/pomoc">Pomoc</a> · <a href="/o-programie">O programie</a></p>
+      <p class="footer-note no-print">{{ APP_NAME }}{% if user %} {{ APP_VERSION }}{% endif %} · <a href="/pomoc">Pomoc</a> · <a href="/o-programie">O programie</a></p>
     </main>
   </div>
 
@@ -158,6 +159,6 @@
   <form method="dialog"><button style="all:unset;cursor:zoom-out;display:block" aria-label="Zamknij"><img id="photo-dialog-img" alt=""></button></form>
 </dialog>
 
-<script src="/static/js/app.js?v={{ APP_VERSION }}" defer></script>
+<script src="/static/js/app.js?v={{ ASSET_V }}" defer></script>
 </body>
 </html>

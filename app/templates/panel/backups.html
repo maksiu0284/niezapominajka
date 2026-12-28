@@ -1,20 +1,105 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, panel_tabs with context %}
+{% from "macros.html" import icon, panel_tabs, reauth with context %}
 {% block title %}Kopie zapasowe{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Kopie zapasowe</h1><p class="sub">Program robi kopię automatycznie raz na dobę i przechowuje 14 ostatnich kopii automatycznych.</p></div>
+<div class="page-head"><div><h1>Kopie zapasowe</h1><p class="sub">Program robi kopię automatycznie raz na dobę i przechowuje 14 ostatnich kopii automatycznych. Każdą zaszyfrowaną kopię sprawdza zaraz po utworzeniu.</p></div>
   <div class="page-actions"><form method="post" action="/panel/kopie"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">{{ icon("archive") }}Utwórz kopię teraz</button></form></div></div>
 {{ panel_tabs("backups") }}
-<div class="notice" style="background:var(--blue-soft);border-color:#C9D5E6">{{ icon("info") }}<span class="grow">Kopie zapisują się w folderze <code>{{ backup_dir }}</code>. Każda zawiera bazę danych i wszystkie załączniki. Dla bezpieczeństwa pobieraj kopię co jakiś czas na inny nośnik. Sposób przywracania opisuje plik README.</span></div>
+
+{% if restore_error %}<div class="notice notice-warn" role="alert">{{ icon("alert") }}<span class="grow">{{ restore_error }}</span></div>{% endif %}
+
+{% if not has_password %}
+<div class="notice notice-warn">{{ icon("alert") }}<span class="grow"><strong>Kopie nie są zaszyfrowane.</strong> Każdy, kto dostanie plik kopii, zobaczy dane pracowników, polisy i koszty (hasła i tokeny w bazie pozostają zaszyfrowane, ale bez klucza kopii nie da się ich odzyskać). Ustaw hasło kopii poniżej.</span></div>
+{% endif %}
+
+<div class="layout-2">
+<div class="stack">
 <div class="card table-wrap">
   <table class="table resp">
     <thead><tr><th>Plik</th><th>Utworzono</th><th>Rozmiar</th><th></th></tr></thead>
     <tbody>
     {% for b in backups %}
-    <tr><td><strong>{{ b.name }}</strong>{% if b.name.endswith("-auto.zip") %} <span class="pill">auto</span>{% endif %}</td><td data-l="Utworzono">{{ b.time }}</td><td data-l="Rozmiar">{{ b.size|size }}</td>
-      <td><a class="btn btn-sm" href="/panel/kopie/{{ b.name }}">{{ icon("download") }}Pobierz</a></td></tr>
+    <tr><td><strong>{{ b.name }}</strong>{% if "-auto." in b.name %} <span class="pill">auto</span>{% endif %}
+        {% if b.encrypted %} <span class="pill">{{ icon("lock") }}zaszyfrowana</span>{% else %} <span class="pill pill-off">bez hasła</span>{% endif %}
+        {% if b.plain_secrets %}<br><span class="xs neg">Kopia sprzed 1.2.0 zawiera jawne hasło poczty, tokeny SMS i klucze 2FA. Zaszyfruj ją albo usuń.</span>{% endif %}</td>
+      <td data-l="Utworzono">{{ b.time }}</td><td data-l="Rozmiar">{{ b.size|size }}</td>
+      <td class="acts-cell">
+        {% if not needs_reauth %}<a class="btn btn-sm" href="/panel/kopie/{{ b.name }}">{{ icon("download") }}Pobierz</a>{% endif %}
+        {% if not b.encrypted and has_password %}<form method="post" action="/panel/kopie/zaszyfruj" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ b.name }}"><button class="btn btn-sm" type="submit">{{ icon("lock") }}Zaszyfruj</button></form>{% endif %}
+        {% if not needs_reauth %}<form method="post" action="/panel/kopie/usun" class="inline" data-confirm="Usunąć kopię {{ b.name }}? Tej operacji nie można cofnąć." data-confirm-title="Usuń kopię"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ b.name }}"><button class="btn btn-sm btn-ghost btn-icon" type="submit" aria-label="Usuń {{ b.name }}">{{ icon("trash") }}</button></form>{% endif %}
+      </td></tr>
     {% else %}<tr><td colspan="4" class="muted">Brak kopii.</td></tr>{% endfor %}
     </tbody>
   </table>
+</div>
+{% if needs_reauth and backups %}
+<form method="post" action="/panel/kopie/potwierdz" class="card card-pad stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>{{ icon("lock") }} Pobieranie i usuwanie kopii</h2>
+  {{ reauth(False, "pobieranie i usuwanie kopii") }}
+  <div class="form-actions"><button class="btn" type="submit">{{ icon("lock") }}Potwierdź i pokaż przyciski</button></div>
+</form>
+{% endif %}
+
+<section class="card card-pad stack" id="przywracanie">
+  <h2>{{ icon("undo") }} Przywracanie kopii</h2>
+  {% if restore %}
+  <p class="small">Sprawdzono kopię. Zawartość:</p>
+  <dl class="facts">
+    <div class="fact"><dt>Firma</dt><dd>{{ restore.company or "—" }}</dd></div>
+    <div class="fact"><dt>Utworzona</dt><dd>{{ restore.created|dt if restore.created else "—" }}{% if restore.program_version %} (wersja {{ restore.program_version }}){% endif %}</dd></div>
+    <div class="fact"><dt>Pracownicy / pojazdy / maszyny</dt><dd>{{ restore.employees }} / {{ restore.vehicles }} / {{ restore.machines }}</dd></div>
+    <div class="fact"><dt>Terminy</dt><dd>{{ restore.terms }}</dd></div>
+    <div class="fact"><dt>Konta</dt><dd>{{ restore.users }}</dd></div>
+    <div class="fact"><dt>Pliki</dt><dd>{{ restore.files }}</dd></div>
+  </dl>
+  <p class="small">Przed podmianą program zrobi kopię obecnego stanu. Gdy coś pójdzie nie tak – wróci do niego sam. Po przywróceniu wszyscy (także Ty) zostaną wylogowani.</p>
+  <form method="post" action="/panel/kopie/przywroc/zatwierdz" class="stack" data-confirm="Zastąpić obecne dane danymi z kopii?" data-confirm-title="Przywróć kopię" data-confirm-ok="Przywróć">
+    <input type="hidden" name="csrf" value="{{ csrf }}">{{ reauth(False, "przywrócenie tej kopii") }}
+    <div class="form-actions"><button class="btn btn-primary" type="submit" name="action" value="restore">Przywróć</button>
+    <button class="btn" type="submit" name="action" value="cancel" formnovalidate>Anuluj</button></div>
+  </form>
+  {% else %}
+  <form method="post" action="/panel/kopie/przywroc" enctype="multipart/form-data" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label for="r_name">Kopia z listy</label><select name="name" id="r_name"><option value="">— albo wgraj plik niżej —</option>{% for b in backups %}<option value="{{ b.name }}">{{ b.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="r_file">Plik kopii (.nzk lub .zip)</label><input type="file" name="file" id="r_file" accept=".nzk,.zip"></div>
+    <div class="field"><label for="r_pw">Hasło kopii (dla .nzk)</label><input type="password" name="backup_password" id="r_pw" autocomplete="off"></div>
+    {{ reauth(False, "przywracanie kopii") }}
+    <div class="form-actions"><button class="btn" type="submit">Sprawdź kopię</button></div>
+  </form>
+  {% endif %}
+</section>
+</div>
+
+<aside class="stack">
+  <form method="post" action="/panel/kopie/haslo" class="card card-pad stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2>{{ icon("lock") }} Hasło kopii</h2>
+    <p class="small">{{ "Hasło jest ustawione – kopie (także automatyczne) są szyfrowane." if has_password else "Ustaw hasło, aby szyfrować kopie (także automatyczne)." }} Program nie zapisuje samego hasła. <strong>Bez hasła kopii nie da się przywrócić</strong> – zapisz je np. w sejfie haseł.</p>
+    <div class="field"><label for="b_pw">Nowe hasło kopii</label><input type="password" name="backup_password" id="b_pw" autocomplete="new-password"></div>
+    <div class="field"><label for="b_pw2">Powtórz hasło</label><input type="password" name="backup_password2" id="b_pw2" autocomplete="new-password"></div>
+    {{ reauth(False, "zmianę hasła kopii") }}
+    <div class="row"><button class="btn btn-primary" type="submit">Zapisz hasło</button>
+      {% if has_password %}<button class="btn btn-ghost" type="submit" name="action" value="clear" formnovalidate>Wyłącz szyfrowanie</button>{% endif %}</div>
+  </form>
+
+  <form method="post" action="/panel/kopie/ustawienia" class="card card-pad stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2>{{ icon("archive") }} Druga kopia i alert</h2>
+    <div class="field"><label for="b_dir2">Drugi folder na kopie zaszyfrowane</label>
+      <input name="backup_dir2" id="b_dir2" value="{{ settings.backup_dir2 or '' }}" placeholder="np. D:\Kopie albo /mnt/usb/kopie">
+      <span class="hint">Najlepiej inny dysk (USB, udział sieciowy). Trafiają tam tylko kopie zaszyfrowane.</span></div>
+    {% if settings.backup2_error %}<p class="xs neg">Ostatni błąd drugiej kopii: {{ settings.backup2_error }}</p>{% elif settings.backup2_last_ok %}<p class="xs muted">Ostatnia druga kopia: {{ settings.backup2_last_ok }}</p>{% endif %}
+    <div class="field"><label for="b_days">Alert, gdy brak udanej kopii od (dni)</label><input type="number" name="backup_alert_days" id="b_days" min="1" max="60" value="{{ settings.backup_alert_days or 3 }}"></div>
+    <button class="btn" type="submit">Zapisz</button>
+  </form>
+
+  <div class="card card-pad stack">
+    <h2>{{ icon("key") }} Klucz szyfrujący</h2>
+    <p class="small">Hasła poczty, tokeny SMS i klucze 2FA są w bazie zaszyfrowane kluczem z pliku <code>{{ key_path }}</code>. Plik jest poza folderem danych i nie trafia do kopii bez hasła. Kopie zaszyfrowane hasłem zawierają klucz.{% if portable %} W wersji przenośnej folder z kluczem leży obok folderu „dane” – przenosząc program, kopiuj oba.{% endif %}</p>
+    <p class="xs muted">Dysk komputera warto zaszyfrować (BitLocker w Windows, LUKS w Linuksie) – chroni dane, gdy ktoś zabierze komputer.</p>
+  </div>
+</aside>
 </div>
 {% endblock %}

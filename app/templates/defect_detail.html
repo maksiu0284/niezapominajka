@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, file_list, count with context %}
+{% block title %}Zgłoszenie usterki{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/zgloszenia">Zgłoszenia usterek</a><span>/</span><span>nr {{ r.id }}</span></div>
+<div class="page-head m-{{ r.module }}">
+  <div><h1>Usterka: {% if card %}<a href="/m/{{ r.module }}/{{ r.object_id }}">{{ r.object_name }}</a>{% else %}{{ r.object_name }}{% endif %}</h1>
+    <p class="row mt-2"><span class="pill dstat-{{ r.status }}">{{ r.status_label }}</span>
+      <span class="small muted">Zgłoszono {{ r.created_at|dt }} · {{ r.reporter_name or "—" }}</span></p></div>
+</div>
+<div class="layout-2">
+  <div class="stack">
+    <div class="card card-pad">
+      <p style="white-space:pre-line">{{ r.description }}</p>
+      {% if r.meter is not none %}<p class="small mt-2">{{ METER[r.module].label }}: <strong>{{ r.meter }} {{ r.unit }}</strong></p>{% endif %}
+      {% if r.answer %}<hr class="divider"><p class="small"><strong>Odpowiedź:</strong> {{ r.answer }}</p>{% endif %}
+      {% if entry %}<p class="small mt-2">{{ icon("check") }} Wpis w historii serwisowej z {{ entry.done_on|d }}{% if card == "full" %} · <a href="/m/{{ r.module }}/{{ r.object_id }}#historia">zobacz</a>{% endif %}</p>{% endif %}
+    </div>
+    {% if photos %}<div class="card card-pad"><h2>{{ icon("clip") }} Zdjęcia{{ count(photos|length) }}</h2>{{ file_list(photos, False, "/zgloszenia/" ~ r.id) }}</div>{% endif %}
+    <div class="card card-pad stack">
+      <h2>Komentarze i zmiany statusu{{ count(comments|length) }}</h2>
+      {% for k in comments %}<p class="small"><strong>{{ k.username or "—" }}</strong> · {{ k.created_at|dt }}{% if k.kind == "status" %} · status{% endif %}<br><span style="white-space:pre-line">{{ k.text }}</span></p>{% else %}<p class="small muted">Brak.</p>{% endfor %}
+      <form method="post" action="/zgloszenia/{{ r.id }}/komentarz" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field"><label for="k_text">Dopisz komentarz</label><textarea name="text" id="k_text" rows="2" maxlength="2000"></textarea></div>
+        <button class="btn btn-sm" type="submit">Dodaj komentarz</button>
+      </form>
+    </div>
+  </div>
+  <aside class="stack">
+    {% if handle and r.status not in ("done", "rejected") %}
+    <div class="card card-pad stack">
+      <h2>Obsługa zgłoszenia</h2>
+      {% if r.status == "new" %}
+      <form method="post" action="/zgloszenia/{{ r.id }}/status"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="status" value="accepted"><button class="btn" type="submit">Przyjmij</button></form>
+      {% endif %}
+      <form method="post" action="/zgloszenia/{{ r.id }}/status" class="stack" data-once>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="done">
+        <label class="check"><input type="checkbox" name="to_history" value="1" checked> Dodaj wpis do historii serwisowej</label>
+        <div class="field"><label for="h_done_on">Data naprawy</label><input type="date" name="h_done_on" id="h_done_on" value="{{ today_iso }}"></div>
+        <div class="field"><label for="h_kind">Rodzaj</label><select name="h_kind" id="h_kind">{% for k, l in kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == 'naprawa' }}>{{ l }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="h_meter">{{ METER[r.module].label }}</label><input name="h_meter" id="h_meter" inputmode="numeric" value="{{ r.meter if r.meter is not none else '' }}"></div>
+        <div class="field"><label for="h_description">Opis naprawy</label><textarea name="h_description" id="h_description" rows="2">{{ r.description }}</textarea></div>
+        <div class="field"><label for="h_contractor">Wykonawca</label><input name="h_contractor" id="h_contractor" maxlength="200"></div>
+        <div class="field"><label for="answer_done">Odpowiedź dla zgłaszającego</label><input name="answer" id="answer_done" maxlength="2000"></div>
+        <button class="btn btn-primary" type="submit">{{ icon("check") }}Załatwione</button>
+      </form>
+      <form method="post" action="/zgloszenia/{{ r.id }}/status" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="rejected">
+        <div class="field"><label for="answer_rej">Powód odrzucenia</label><input name="answer" id="answer_rej" maxlength="2000" required></div>
+        <button class="btn" type="submit">Odrzuć</button>
+      </form>
+    </div>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

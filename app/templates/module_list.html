@@ -8,8 +8,8 @@
     <div><h1>{{ meta.label }}</h1><p class="sub">Rekordów: {{ rows|length }}</p></div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/eksport/m/{{ module }}.xlsx">{{ icon("download") }}Excel</a>
-    <a class="btn" href="/eksport/m/{{ module }}.csv">{{ icon("download") }}CSV</a>
+    {% if acc.can_export() %}<a class="btn" href="/eksport/m/{{ module }}.xlsx">{{ icon("download") }}Excel</a>
+    <a class="btn" href="/eksport/m/{{ module }}.csv">{{ icon("download") }}CSV</a>{% endif %}
     {% if perms[module].add %}<a class="btn btn-primary" href="/m/{{ module }}/nowy">{{ icon("plus") }}{{ meta.new }}</a>{% endif %}
   </div>
 </div>

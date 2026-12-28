@@ -9,8 +9,8 @@
     <div><h1>{{ meta.label }}</h1><p class="sub">Płatności, podatki, ZUS, licencje, umowy i inne terminy firmy</p></div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/eksport/terminy.xlsx?modul=company&widok={{ view }}{% if q %}&q={{ q|urlencode }}{% endif %}">{{ icon("download") }}Excel</a>
-    <a class="btn" href="/eksport/terminy.csv?modul=company&widok={{ view }}{% if q %}&q={{ q|urlencode }}{% endif %}">{{ icon("download") }}CSV</a>
+{% if acc.can_export() %}    <a class="btn" href="/eksport/terminy.xlsx?modul=company&widok={{ view }}{% if q %}&q={{ q|urlencode }}{% endif %}">{{ icon("download") }}Excel</a>
+    <a class="btn" href="/eksport/terminy.csv?modul=company&widok={{ view }}{% if q %}&q={{ q|urlencode }}{% endif %}">{{ icon("download") }}CSV</a>{% endif %}
     {% if perms[module].add %}<a class="btn btn-primary" href="/terminy/nowy?modul=company">{{ icon("plus") }}{{ meta.new }}</a>{% endif %}
   </div>
 </div>

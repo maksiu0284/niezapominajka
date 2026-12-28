@@ -5,7 +5,7 @@
 <div class="crumbs"><a href="/profil">Mój profil</a></div>
 <div class="page-head"><div><h1>Logowanie dwuetapowe</h1><p class="sub">Oprócz hasła program prosi o kod z aplikacji w telefonie.</p></div></div>
 {{ errors_box(errors) }}
-{% if not enabled_globally %}
+{% if not enabled_globally and not setup %}
 <div class="notice">{{ icon("info") }}<span class="grow">Właściciel nie włączył logowania dwuetapowego w programie{% if is_owner %} – możesz to zrobić w <a href="/panel/ustawienia#bezpieczenstwo">Ustawieniach</a>{% endif %}.</span></div>
 {% elif user.totp_enabled %}
 <div class="card card-pad stack">
@@ -29,14 +29,17 @@
   </div>
 </div>
 {% elif setup %}
-{% if required %}<div class="notice">{{ icon("shield") }}<span class="grow">Logowanie dwuetapowe jest obowiązkowe dla właścicieli. Skonfiguruj je, aby korzystać z programu.</span></div>{% endif %}
+{% if can_cancel %}<div class="notice">{{ icon("shield") }}<span class="grow">Logowanie dwuetapowe włączy się w całym programie dopiero po wpisaniu poprawnego kodu z aplikacji. Do tego czasu możesz zrezygnować – nic nie zostanie włączone.</span>
+  <form method="post" action="/profil/2fa/anuluj" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm" type="submit">{{ icon("x") }}Anuluj</button></form></div>
+{% elif required %}<div class="notice">{{ icon("shield") }}<span class="grow">Logowanie dwuetapowe jest obowiązkowe dla właścicieli. Skonfiguruj je, aby korzystać z programu.</span></div>{% endif %}
 <div class="grid grid-2" style="align-items:start">
   <div class="card card-pad stack">
     <h2>1. Zeskanuj kod</h2>
     <p class="small">Zainstaluj w telefonie aplikację uwierzytelniającą (np. Google Authenticator, Microsoft Authenticator, Aegis, 2FAS), wybierz „Dodaj konto” i zeskanuj kod:</p>
     <div class="qr">{{ setup.qr|safe }}</div>
     <p class="small">Nie możesz zeskanować? Wpisz klucz ręcznie:</p>
-    <div class="code-box" id="totp-key">{{ setup.secret }}</div>
+    <div class="totp-key" id="totp-key" data-nospace>{% for g in setup.groups %}<span class="kg">{{ g }}</span>{% endfor %}</div>
+    <p class="xs muted">Przepisz bez spacji, odstępy są tylko dla czytelności. W kluczu nie ma cyfr 0, 1, 8 i 9: znak podobny do zera to litera O, a podobny do jedynki to litera I albo L. W aplikacji wybierz »Na podstawie czasu«.</p>
     <div class="row"><button class="btn btn-sm" type="button" data-copy="totp-key">{{ icon("copy") }}Kopiuj klucz</button>
       <a class="btn btn-sm" href="{{ setup.uri }}">{{ icon("phone") }}Otwórz w aplikacji (telefon)</a></div>
   </div>

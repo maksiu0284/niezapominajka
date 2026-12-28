@@ -1,5 +1,92 @@
 # Zmiany
 
+## 1.2.0 – 2026-12-28
+
+Bezpieczeństwo, uprawnienia do rodzajów terminów, zgłaszanie usterek i HTTPS w sieci lokalnej. Dane z 1.0.x i 1.1.x zostają. Przed zmianą bazy program sam tworzy kopię z dopiskiem „przed-1.2.0” (Panel → Kopie zapasowe). Po aktualizacji wszyscy logują się ponownie.
+
+**Ważne po aktualizacji:**
+- Program tworzy plik z kluczem szyfrującym obok folderu danych (np. `/var/lib/niezapominajka-klucz`, `%ProgramData%\Niezapominajka-klucz`, w wersji przenośnej `dane-klucz` obok `dane`). Bez niego zapisane hasła powiadomień i klucze 2FA nie dadzą się odczytać. Ustaw hasło kopii (Panel → Kopie zapasowe) – kopia zaszyfrowana zawiera klucz.
+- Kopia „przed-1.2.0” i starsze kopie zawierają jawne hasło poczty, tokeny SMS i klucze 2FA. Panel je oznacza – zaszyfruj je albo usuń.
+- Osoba odpowiedzialna za termin nie dostaje już przez to dostępu. Dotychczasowe konta zachowują dostęp, jaki miały przez moduły; w Panel → Rodzaje spraw widać osoby odpowiedzialne bez dostępu.
+- Aktualizacja sama nie włącza HTTPS. Kto miał **własny certyfikat** (Panel → Dostęp zdalny w 1.1.x), ma go teraz na osobnym porcie HTTPS **8443** (wcześniej `https://…:8000`), z włączonym „Wymagaj HTTPS”. Telefony otwierają nowy adres; Tailscale z własnym certyfikatem – naciśnij ponownie „Udostępnij przez Tailscale”.
+
+### Uprawnienia
+
+- Dostęp do każdego rodzaju terminu osobno: Brak / Podgląd / Edycja. „Brak” ukrywa rodzaj wszędzie: na listach, w licznikach, wyszukiwaniu, kalendarzu, eksportach, wydrukach, plikach, historii i przypomnieniach – także osobie odpowiedzialnej.
+- Osobno: koszty serwisów, notatki poufne, urlopy, zwolnienia i limity innych osób, eksport i wydruki. Własne dane pracownik widzi zawsze.
+- Zmiana nazwy rodzaju niczego nie otwiera ani nie zabiera. Nowy rodzaj i nowe konto zaczynają bez dostępu.
+- Kopiowanie uprawnień z innego konta, przyciski „wszystko / nic”, opis przed i po w dzienniku.
+- Zmiana uprawnień, pobranie i przywrócenie kopii, reset 2FA i zmiana dostępu zdalnego wymagają ponownego podania hasła (i kodu 2FA).
+
+### Rodzaje spraw
+
+- Osoba odpowiedzialna za rodzaj: nowe terminy i import biorą ją automatycznie (bez wpisywania opiekuna pojazdu).
+- Ostrzeżenie, gdy osoba odpowiedzialna nie ma dostępu do rodzaju, i przycisk „Nadaj podgląd”.
+- Przepisanie osoby odpowiedzialnej w otwartych terminach dopiero po zatwierdzeniu.
+- Zmiana nazwy rodzaju.
+
+### Zgłaszanie usterek (pojazdy i maszyny)
+
+- Przycisk „Zgłoś usterkę” na karcie: opis, zdjęcie z telefonu, przebieg lub motogodziny.
+- Kierowca / operator widzi uproszczoną kartę (bez polis, terminów i kosztów) i swoje zgłoszenia.
+- Zgłoszenie dostaje osoba od serwisu (Panel → Rodzaje spraw), a gdy jej brak – właściciele. Bez kanału powiadomień widać je na pulpicie.
+- Statusy: nowe, przyjęte, załatwione, odrzucone (z powodem), komentarze. Załatwienie proponuje wpis do historii serwisowej – bez podwójnych wpisów.
+
+### Szyfrowanie i kopie
+
+- Hasło SMTP, token SMSAPI, hasło bramki Android, klucze 2FA, adresy kalendarza i dane sesji są w bazie zaszyfrowane. Po aktualizacji stare jawne wartości są usuwane także z wolnych miejsc pliku bazy.
+- Brak albo zły klucz: program nie startuje i mówi, co zrobić (`--odzyskaj-klucz KOPIA.nzk`, w ostateczności `--nowy-klucz`).
+- Kopie zaszyfrowane hasłem (`.nzk`), także automatyczne, sprawdzane zaraz po utworzeniu. Bez hasła panel ostrzega.
+- Przywracanie kopii z panelu: podgląd, kopia obecnego stanu, powrót przy błędzie, wylogowanie wszystkich. Program odrzuca uszkodzone kopie, niedozwolone ścieżki, „bomby” ZIP i bazy z nowszej wersji. Stare kopie `.zip` nadal można przywrócić.
+- Druga zaszyfrowana kopia w innym folderze (np. dysk USB) i alert, gdy ostatnia udana kopia jest za stara.
+
+### Logowanie i dostęp
+
+- Przed zalogowaniem nie widać nazwy firmy ani numeru wersji.
+- Kreator wymaga kodu instalacyjnego (plik `kod-instalacyjny.txt` w folderze danych albo okno konsoli).
+- Program odpowiada tylko pod znanymi adresami (IP, nazwa komputera, adres dostępu zdalnego, nazwy dopisane w panelu). Opcjonalny HSTS przy HTTPS.
+- Dostęp zdalny tylko z logowaniem dwuetapowym u wszystkich właścicieli.
+- Alerty dla właścicieli: nowe urządzenie, seria błędnych haseł, zmiany uprawnień, pobranie kopii. Lista zalogowanych urządzeń z wylogowaniem jednego.
+- Spowolnienie prób logowania także dla konta, bez trwałej blokady. Właściciel wylogowany po 30 minutach bezczynności.
+- Hasła dłuższe niż 72 bajty działają (wcześniej błąd serwera).
+- Dwa równoczesne kliknięcia „Wykonane” tworzą jeden wpis historii.
+
+### HTTPS w sieci lokalnej
+
+- Panel → HTTPS → „Włącz HTTPS w sieci lokalnej” (tylko właściciel, hasło i kod 2FA). Program sam tworzy lokalny urząd certyfikacji i certyfikat serwera; przed utworzeniem pokazuje listę nazw i adresów.
+- Urząd z ograniczeniem nazw: tylko adresy prywatne, nazwy lokalne (.local, .lan, .internal, .home.arpa) i nazwy tego serwera, bez urzędów pośrednich – nie podszyje się pod inne strony.
+- HTTPS na osobnym porcie (domyślnie 8443, do zmiany; zajęty port daje czytelny komunikat). `http://localhost:8000` na komputerze z programem działa zawsze (Tailscale, Cloudflare, naprawa).
+- Dwa kroki: najpierw oba adresy równolegle, potem „Wymagaj HTTPS” – dopiero gdy właściciel połączył się przez HTTPS z innego urządzenia. Zwykłe HTTP z sieci pokazuje wtedy tylko instrukcję i publiczny certyfikat, bez logowania, formularzy i kalendarza; sesje z HTTP kończą się.
+- Strona dla telefonu (`/https`) z instrukcją dla Androida i Windows, kodem QR w panelu, odciskiem SHA-256 i usuwaniem certyfikatu.
+- Klucze prywatne zaszyfrowane kluczem programu, prawa tylko dla programu, poza kopiami bez hasła. Kopia zaszyfrowana zawiera urząd – po przeniesieniu na inny komputer telefony nie wymagają zmian.
+- Certyfikat serwera ważny najwyżej 397 dni, odnawiany sam przed końcem i po zmianie adresu komputera. Przypomnienia o końcu ważności urzędu i własnego certyfikatu (90, 30 i 7 dni).
+- Uszkodzony lub brakujący certyfikat nigdy nie przełącza sieci po cichu na HTTP. Naprawa: przycisk w panelu, `--napraw-https`, `--wylacz-https`, `--https status`.
+- Serwer Linux bez ekranu: `sudo niezapominajka-https status|wlacz|napraw|wylacz` (działa jako konto programu, sam uruchamia usługę ponownie), panel przez tunel `ssh -L 8001:localhost:8000`. `install.sh` wypisuje adres i odcisk.
+- Instalator Windows otwiera port 8443 w zaporze tylko dla sieci prywatnej i usuwa regułę przy odinstalowaniu.
+- Własny certyfikat (zaawansowane) przeniesiony do Panel → HTTPS.
+
+### Poprawki po próbie właściciela (przed wydaniem)
+
+- Rodzaje spraw: lista „Moduł” znów ma wszystkie pozycje, a sekcja osób od usterek jest poza formularzem dodawania – strona się nie rozsypuje.
+- Logowanie dwuetapowe: kod QR skaluje się w całości (wcześniej był przycinany z prawej i od dołu – **ten błąd był też w 1.1.2**), ma 320 px, na telefonie szerokość ekranu, z marginesem 4 modułów. Dotyczy też kodu QR w Panel → HTTPS.
+- Klucz do wpisania ręcznie w grupach po 4 znaki (odstępy tylko w wyglądzie), krój odróżniający litery od cyfr, podpowiedź o literach O, I i L. „Kopiuj klucz” i ręczne zaznaczenie dają klucz bez spacji, także przez zwykłe HTTP.
+- Włączenie 2FA w Ustawieniach działa dopiero po wpisaniu poprawnego kodu; do tego czasu jest „Anuluj”. Działającego 2FA i wymogu przy dostępie zdalnym nie da się w ten sposób ominąć.
+- Daty z godziną wszędzie jako `28.12.2026 16:16` (Alerty, dziennik razem ze szczegółami zmian, zgłoszenia, urządzenia, konta, przywracanie kopii); daty ważności certyfikatów w Panel → HTTPS jako `25.12.2036`.
+- Tailscale: komunikaty po polsku z tym, co zrobić, i gotowym poleceniem (np. `sudo tailscale set --operator=…`); oryginał pod „Szczegóły”. Dziennik zapisuje „udało się” / „nie udało się” z przyczyną zamiast kodu.
+- Dziennik po przywróceniu kopii zapisuje adres IP.
+- Potwierdzanie hasłem: napis mówi także o kodzie 2FA, gdy jest wymagany, pola mają jednakową szerokość, a przy kilku formularzach na stronie widać, czego dotyczy potwierdzenie.
+- Po odebraniu podglądu modułu jego rodzaje i dane wrażliwe zapisują się jako „Brak” (wcześniej zostawały w zapisie i dzienniku, choć nic nie otwierały).
+- Pulpit: badanie pracownika, który jest też osobą odpowiedzialną, pokazuje go raz.
+- Długie nazwy, numery i uwagi (także bez spacji) łamią się w karcie; przyciski i etykiety zawijają się na telefonie i przy powiększonym tekście (krótkie słowa i numery dni w kalendarzu urlopu nie dzielą się, przyciski kart terminów nie chowają się za krawędzią). Szerokie tabele przewijają się we własnej ramce. Na bardzo wąskim ekranie dane na kartach układają się jedno pod drugim.
+- Znacznik plików stylu i skryptów (oraz pamięci aplikacji na telefonie) zależy od ich zawartości, więc telefon po aktualizacji zawsze pobiera nowy wygląd.
+- Nowe stałe testy: budowa każdej strony, pełne listy wyboru, wysyłanie każdego formularza panelu w przeglądarce, wyjście poza ekran przy 320–1920 px, elementy przycięte przez ramkę, krótkie słowa rozbite na dwa wiersze, odczyt kodu QR dekoderem i zawartość schowka.
+
+### Instalacja i budowa
+
+- Python 3.15.3 i najnowsze biblioteki (opublikowane co najmniej 7 dni wcześniej), przypięte z sumami kontrolnymi. Inno Setup 7.1.1.
+- Serwer Linux: ostrzejsze ograniczenia usługi, dane i klucz tylko dla konta programu, opcja `--tylko-lokalnie`.
+- GitHub: akcje przypięte do SHA, CodeQL, SBOM, poświadczenia pochodzenia paczek, cotygodniowe testy i sprawdzanie luk, SECURITY.md.
+
 ## 1.1.2 – 2026-12-22
 
 Poprawki błędów, bezpieczeństwa i szybkości. Dane z 1.0.x i 1.1.x zostają. Przed zmianą bazy program sam tworzy kopię z dopiskiem „przed-1.1.2” (Panel → Kopie zapasowe). Po aktualizacji wszyscy logują się ponownie.

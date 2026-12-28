@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, panel_tabs, errors_box with context %}
+{% from "macros.html" import reauth, icon, panel_tabs, errors_box with context %}
 {% block title %}Ustawienia{% endblock %}
 {% block content %}
 <div class="page-head"><h1>Ustawienia</h1></div>
@@ -40,6 +40,13 @@
       <span><strong>Logowanie dwuetapowe (kod z aplikacji w telefonie)</strong><br><span class="xs muted">Obowiązkowe dla właścicieli, dobrowolne dla użytkowników. Zalecane przy dostępie zdalnym. Po włączeniu skonfigurujesz je od razu na swoim koncie.</span></span></label>
     <label class="check"><input type="checkbox" name="update_check" value="1" {{ 'checked' if settings.update_check == '1' }}>
       <span><strong>Sprawdzaj raz dziennie, czy jest nowa wersja</strong><br><span class="xs muted">Program pyta stronę projektu na GitHubie o numer najnowszej wersji. Nie wysyła żadnych danych firmy. Aktualizację instalujesz sam.</span></span></label>
+    {% if settings.remote_mode and settings.remote_mode != "off" %}<p class="xs muted">Dostęp zdalny jest włączony – logowania dwuetapowego nie można wtedy wyłączyć.</p>{% endif %}
+    <div class="field"><label for="allowed_hosts">Dodatkowe dozwolone adresy serwera</label>
+      <input name="allowed_hosts" id="allowed_hosts" value="{{ settings.allowed_hosts or '' }}" placeholder="np. terminy.firma.example, serwer-biuro">
+      <span class="hint">Program odpowiada tylko pod: adresem IP, localhost, nazwą tego komputera i adresem z dostępu zdalnego. Inne nazwy (np. własną domenę w sieci) wpisz tutaj, po przecinku. Na tym komputerze zawsze działa http://localhost.</span></div>
+    <label class="check"><input type="checkbox" name="hsts" value="1" {{ 'checked' if settings.hsts == '1' }}>
+      <span><strong>HSTS – przeglądarki zawsze łączą się przez HTTPS</strong><br><span class="xs muted">Tylko gdy program działa przez HTTPS. Po włączeniu przeglądarka przez rok nie otworzy adresu przez zwykłe HTTP – włącz dopiero, gdy HTTPS działa na wszystkich telefonach.</span></span></label>
+    {{ reauth() }}
     <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("check") }}Zapisz</button></div>
   </form>
   <form method="post" action="/panel/aktualizacje/sprawdz" class="row">

@@ -317,7 +317,7 @@ p { margin: 0; }
 .field label, .label { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .field .hint { font-size: var(--text-xs); color: var(--muted); }
 .req { color: var(--overdue); }
-input[type=text], input[type=url], input[type=password], input[type=email], input[type=tel], input[type=number], input[type=date],
+input:not([type]), input[type=text], input[type=url], input[type=password], input[type=email], input[type=tel], input[type=number], input[type=date],
 input[type=search], select, textarea {
   width: 100%; min-height: 44px; padding: .55rem .8rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--input); color: var(--ink); font: 400 var(--text-base)/1.4 var(--font); transition: border-color .15s, box-shadow .15s;
@@ -336,7 +336,7 @@ input[type=file]::file-selector-button { font: 550 var(--text-sm) var(--font); p
 .form-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; padding-top: var(--space-2); }
 .form-actions .spacer { flex: 1; }
 @media (max-width: 600px) { .form-actions .btn { flex: 1; } .form-actions .spacer { display: none; } }
-fieldset { border: 0; padding: 0; margin: 0; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .fieldset-title { font-weight: 650; margin-bottom: var(--space-3); display: flex; align-items: center; gap: var(--space-2); }
 .recur-box { background: var(--surface-2); border: 1px dashed var(--border); border-radius: var(--radius); padding: var(--space-4); }
 
@@ -501,8 +501,13 @@ details summary { cursor: pointer; color: var(--primary); font-size: var(--text-
 .btn-sponsor { color: #BF3989; border-color: #F0C6DD; }
 .btn-sponsor .icon { fill: #DB61A2; stroke: #BF3989; }
 .btn-sponsor:hover { background: #FDF0F7; }
-.qr { background: #fff; border-radius: var(--radius); padding: var(--space-3); width: min(240px, 100%); border: 1px solid var(--border); }
+.qr { background: #fff; border-radius: var(--radius); padding: var(--space-2); width: min(320px, 100%); box-sizing: border-box; border: 1px solid var(--border); }
 .qr svg { width: 100%; height: auto; display: block; }
+/* Klucz 2FA: grupy po 4 znaki, grupa nie dzieli się między wierszami, odstęp tylko w stylu. */
+.totp-key { font: 700 clamp(1.1rem, 1rem + .8vw, 1.45rem)/1.6 var(--font); /* krój proporcjonalny: szerokie O nie przypomina cyfry 0 */
+            background: var(--surface-2); border: 2px dashed var(--primary); border-radius: var(--radius); padding: var(--space-4) var(--space-3);
+            color: var(--primary); text-align: center; user-select: all; overflow-wrap: normal; word-break: normal; }
+.totp-key .kg { display: inline-block; white-space: nowrap; margin: 0 .3em; letter-spacing: .08em; font-variant-ligatures: none; }
 .code-input { font: 700 1.5rem/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .3em; text-align: center; }
 .code-box.small-code { font-size: var(--text-sm); letter-spacing: 0; word-break: break-all; font-weight: 600; }
 .cmd-out { margin: 0; white-space: pre-wrap; word-break: break-word; font: 400 var(--text-xs)/1.45 ui-monospace, Consolas, monospace; background: var(--surface-3); border-radius: var(--radius-sm); padding: var(--space-3); max-height: 260px; overflow: auto; }
@@ -654,3 +659,72 @@ tr[hidden] { display: none !important; }
 .files-box { display: flex; flex-direction: column; gap: var(--space-2); }
 .files-box > .files { flex: none; }
 @media print { .scroll-y, [data-fold] { max-height: none !important; overflow: visible !important; } .fold-btn { display: none; } }
+
+/* 1.2.0: zgłoszenia usterek, poziomy uprawnień, potwierdzenie hasłem */
+.dstat-new { background: var(--urgent-soft); color: var(--overdue); }
+.dstat-accepted { background: var(--soon-soft); color: #6B5510; }
+.dstat-done { background: var(--ok-soft); color: #2E5A3A; }
+.dstat-rejected { background: var(--surface-3); color: var(--ink-2); }
+.perm-levels td:first-child { width: 55%; }
+.perm-levels .check.inline { display: inline-flex; margin-right: var(--space-3); }
+.perm-cats { margin-top: var(--space-3); }
+.input-sm { max-width: 11rem; }
+/* Ponowne potwierdzenie (hasło i kod 2FA): pola tej samej szerokości, przenoszą się na telefonie. */
+.reauth-inline { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; min-width: 0; max-width: 100%; }
+.reauth-inline input { width: 11rem; max-width: 100%; flex: 1 1 9rem; }
+.reauth .reauth-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+
+/* 1.2.0: długie nazwy, adresy, numery i uwagi (także bez spacji) łamią się w obrębie karty, a nie wypychają
+   strony poza ekran. Tabele przewijają się we własnej ramce (.table-wrap). */
+body { overflow-wrap: break-word; }
+.content h1, .content h2, .content h3, .content p, .content dd, .content li, .content summary, .content label,
+.content .crumbs, .content .sub, .content .notice, .content .flash, .content blockquote, .content code,
+.auth-card h1, .auth-card p, .brand { overflow-wrap: anywhere; }
+.hero > *, .page-head > *, .notice > .grow, .flash > .grow, .row > .grow, .layout-2 > *, .grid > *, .form-grid > * { min-width: 0; }
+.content td, .content th { overflow-wrap: break-word; }
+
+/* 1.2.0: przy wąskim ekranie albo powiększonym tekście przyciski i etykiety zawijają się zamiast wychodzić za ekran. */
+.btn { max-width: 100%; }
+.btn > span, .btn { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .btn, .pill, .mtag, .status, .chip:not(.chips .chip) { white-space: normal; text-align: center; line-height: 1.2; }
+  .btn { min-height: 42px; padding-top: .45rem; padding-bottom: .45rem; height: auto; }
+  .acts-cell { white-space: normal; }
+}
+.auth-brand > * { min-width: 0; } .auth-brand { overflow-wrap: anywhere; }
+.month-nav { flex-wrap: wrap; } .month-nav h2 { min-width: 0; overflow-wrap: anywhere; }
+.inline { flex-wrap: wrap; } .inline > * { min-width: 0; }
+@media (max-width: 420px) { .auth-card { padding: var(--space-5); } }
+.auth { grid-template-columns: minmax(0, 1fr); } .auth-card { min-width: 0; justify-self: center; }
+@media (max-width: 700px) { .toolbar .check { white-space: normal; } }
+.help { grid-template-columns: minmax(0, 1fr); } .help > * { min-width: 0; } .stack > * { min-width: 0; }
+.mtag, .pill, .status { max-width: 100%; min-width: 0; } .mtag, .pill { overflow-wrap: anywhere; } .t-meta .mtag { white-space: normal; }
+/* 1.2.0: numer dnia w wyborze dni urlopu nie dzieli się na dwie linie na wąskim telefonie. */
+.picker-days button { padding: 0; min-width: 0; overflow-wrap: normal; word-break: normal; white-space: nowrap; }
+/* Krótkie słowa (etykiety, przyciski, skróty dni, kod) przenoszą się w całości do nowego wiersza;
+   dzielone są tylko ciągi dłuższe niż cały wiersz. */
+.btn > span, .btn, .mtag, .pill, .status { overflow-wrap: break-word; }
+.help code, .card code { word-break: normal; overflow-wrap: anywhere; }
+.picker-week span { overflow-wrap: normal; word-break: normal; white-space: nowrap; min-width: 0; }
+/* Przyciski karty terminu przenoszą się do kolejnego wiersza zamiast chować się za krawędzią karty. */
+.term .side { flex-wrap: wrap; min-width: 0; } .term .acts { flex-wrap: wrap; }
+/* Wybór poziomu (Brak / Podgląd / Edycja) nie dzieli słów; przy dużym tekście przechodzi do kolejnego wiersza. */
+.perm-levels .check.inline { white-space: nowrap; overflow-wrap: normal; }
+/* Dane na kartach: kolumny rosną razem z wielkością tekstu. */
+.facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); }
+.kv { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); }
+/* Potwierdzenie w jednym wierszu (np. Tailscale): pola kurczą się do szerokości ekranu także przy dużym tekście. */
+.reauth-inline { display: flex; width: 100%; } .reauth-inline input { min-width: 0; width: auto; flex: 1 1 min(9rem, 100%); }
+form:has(> .reauth-inline) { max-width: 100%; min-width: 0; }
+.row > form { min-width: 0; max-width: 100%; }
+/* Bardzo wąski ekran albo duży tekst: odstępy kart w pikselach (nie rosną z tekstem), wiersze historii się zawijają. */
+@media (max-width: 420px) {
+  .card-pad { padding: min(var(--space-5), 16px); }
+  .auth-card { padding: min(var(--space-5), 18px); }
+  .auth-card .card-pad { padding: min(var(--space-4), 12px); }
+  .help section ul, .help section ol, .help-toc ol { padding-left: min(1.25rem, 22px); }
+}
+.tl-acts { flex-wrap: wrap; white-space: normal; max-width: 100%; min-width: 0; }
+@media (max-width: 420px) { .kv { grid-template-columns: minmax(0, 1fr); row-gap: 0; } .kv dd { margin-bottom: var(--space-2); } }
+.auth-brand > img, .auth-brand > svg, .auth-brand > .logo { flex: none; }
+@media (max-width: 420px) { .auth { padding-left: min(var(--space-4), 12px); padding-right: min(var(--space-4), 12px); } }

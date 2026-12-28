@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, panel_tabs with context %}
+{% from "macros.html" import icon, panel_tabs, reauth with context %}
 {% block title %}Rodzaje spraw{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Rodzaje spraw</h1><p class="sub">Domyślny cykl podpowiada się przy dodawaniu terminu. Zmiana nie wpływa na istniejące terminy i wpisy.</p></div></div>
+<div class="page-head"><div><h1>Rodzaje spraw</h1><p class="sub">Domyślny cykl podpowiada się przy dodawaniu terminu. Zmiana cyklu nie wpływa na istniejące terminy. Osobę odpowiedzialną dostaje każdy nowy termin i import; dostęp do rodzaju nadaje się osobno w kontach.</p></div></div>
 {{ panel_tabs("cats") }}
 
 <form method="post" action="/panel/rodzaje" class="card card-pad form" style="margin-bottom:var(--space-6)">
@@ -19,6 +19,22 @@
   <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("plus") }}Dodaj</button></div>
 </form>
 
+<section class="section">
+  <div class="section-head"><h2>Zgłoszenia usterek – kto je dostaje</h2></div>
+  <div class="card card-pad stack">
+    <p class="small muted">Powiadomienie o nowym zgłoszeniu dostaje ta osoba (bez kosztów i danych polis). Gdy jej brak – właściciele. Zgłoszenia widać też na pulpicie.</p>
+    {% for m in HISTORY_MODULES %}
+    <form method="post" action="/panel/rodzaje" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="defect_handler"><input type="hidden" name="module" value="{{ m }}">
+      <span class="mtag" style="flex:none">{{ MODULES[m].label }}</span>
+      <select name="employee_id" aria-label="Osoba od usterek: {{ MODULES[m].label }}"><option value="">— właściciele —</option>
+        {% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if handlers[m] == e.id }}>{{ e.last_name }} {{ e.first_name }}</option>{% endfor %}</select>
+      <button class="btn btn-sm" style="flex:none" type="submit">Zapisz</button>
+    </form>
+    {% endfor %}
+  </div>
+</section>
+
 {% for k, m in SECTIONS.items() %}
 {% set H = k not in MODULES %}
 {% set list = cats|selectattr("module", "equalto", k)|list %}
@@ -26,22 +42,36 @@
   <div class="section-head"><h2 class="row"><span class="micon" style="width:32px;height:32px;border-radius:10px">{{ icon(m.icon) }}</span>{{ m.label }}</h2><span class="muted small">{{ list|length }}</span></div>
   <div class="card table-wrap">
     <table class="table resp">
-      <thead><tr><th>Nazwa</th>{% if not H %}<th>Domyślny cykl</th>{% endif %}<th>{{ "Wpisów" if H else "Terminów" }}</th><th></th></tr></thead>
+      <thead><tr>{% if not H %}<th colspan="2">Nazwa, domyślny cykl i osoba odpowiedzialna</th>{% else %}<th>Nazwa</th>{% endif %}<th>{{ "Wpisów" if H else "Terminów" }}</th><th></th></tr></thead>
       <tbody>
       {% for c in list %}
       <tr>
-        <td><strong>{{ c.name }}</strong></td>
-        {% if not H %}<td data-l="Cykl">
-          <form method="post" action="/panel/rodzaje" class="inline" style="max-width:320px">
+        {% if not H %}<td colspan="2" data-l="Rodzaj">
+          <form method="post" action="/panel/rodzaje" class="stack" style="max-width:560px">
             <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="update"><input type="hidden" name="id" value="{{ c.id }}">
-            <input type="number" name="interval_value" min="1" max="120" value="{{ c.interval_value or '' }}" placeholder="brak" aria-label="Co ile">
-            <select name="interval_unit" aria-label="Jednostka">{% for uk, uv in UNITS.items() %}<option value="{{ uk }}" {{ 'selected' if (c.interval_unit or 'months') == uk }}>{{ uv }}</option>{% endfor %}</select>
-            <button class="btn btn-sm" style="flex:none" type="submit">Zapisz</button>
+            <input type="text" name="name" value="{{ c.name }}" maxlength="120" aria-label="Nazwa rodzaju" required>
+            <div class="inline"><span class="small" style="flex:none">co</span>
+              <input type="number" name="interval_value" min="1" max="120" value="{{ c.interval_value or '' }}" placeholder="brak" aria-label="Co ile">
+              <select name="interval_unit" aria-label="Jednostka">{% for uk, uv in UNITS.items() %}<option value="{{ uk }}" {{ 'selected' if (c.interval_unit or 'months') == uk }}>{{ uv }}</option>{% endfor %}</select></div>
+            <select name="responsible_employee_id" aria-label="Osoba odpowiedzialna za rodzaj {{ c.name }}">
+              <option value="">— osoba odpowiedzialna: brak{{ " (sam pracownik)" if k == "employees" }} —</option>
+              {% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if c.responsible_employee_id == e.id }}>{{ e.last_name }} {{ e.first_name }}</option>{% endfor %}
+            </select>
+            <button class="btn btn-sm" style="align-self:flex-start" type="submit">Zapisz</button>
           </form>
-        </td>{% endif %}
+          {% if c.to_reassign %}
+          <form method="post" action="/panel/rodzaje" class="mt-2" data-confirm="Wpisać osobę odpowiedzialną tego rodzaju w {{ c.to_reassign }} otwartych terminach z inną osobą?" data-confirm-title="Przepisz terminy" data-confirm-ok="Przepisz">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reassign"><input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="confirm" value="1">
+            <button class="btn btn-sm" type="submit">{{ icon("repeat") }}Przepisz otwarte terminy ({{ c.to_reassign }})</button></form>
+          {% endif %}
+          {% if c.resp_no_access %}
+          <div class="notice mt-2">{{ icon("alert") }}<span class="grow small">Konto {{ c.resp_no_access.username }} osoby odpowiedzialnej nie ma dostępu do tego rodzaju – nie zobaczy terminów ani przypomnień.</span>
+            <form method="post" action="/panel/rodzaje" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="grant"><input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="user_id" value="{{ c.resp_no_access.id }}">{{ reauth(True) }}<button class="btn btn-sm" type="submit">Nadaj podgląd</button></form></div>
+          {% endif %}
+        </td>{% else %}<td><strong>{{ c.name }}</strong></td>{% endif %}
         <td data-l="{{ "Wpisów" if H else "Terminów" }}">{{ c.used }}</td>
         <td class="acts-cell">{% if c.locked %}<span class="small muted" title="Program korzysta z tego rodzaju">stały</span>{% else %}
-          <form method="post" action="/panel/rodzaje" data-confirm="Usunąć rodzaj „{{ c.name }}” z listy? {% if c.used %}Istniejące {{ "wpisy" if H else "terminy" }} ({{ c.used }}) pozostaną bez zmian.{% endif %}" data-confirm-title="Usuń rodzaj sprawy">
+          <form method="post" action="/panel/rodzaje" data-confirm="Usunąć rodzaj „{{ c.name }}” z listy? {% if c.used %}Istniejące {{ "wpisy" if H else "terminy" }} ({{ c.used }}) pozostaną{% if not H %}, ale zobaczy je tylko właściciel{% endif %}.{% endif %}" data-confirm-title="Usuń rodzaj sprawy">
             <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete">{% if H %}<input type="hidden" name="module" value="{{ k }}">{% endif %}<input type="hidden" name="id" value="{{ c.id }}">
             <button class="btn btn-sm btn-ghost btn-icon" type="submit" aria-label="Usuń {{ c.name }}">{{ icon("trash") }}</button>
           </form>{% endif %}

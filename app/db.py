@@ -5,7 +5,7 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime
 
-from . import config
+from . import config, sekrety
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -310,7 +310,69 @@ CREATE TABLE IF NOT EXISTS history_kinds (
     UNIQUE(module, key)
 );
 
+-- Uprawnienia do rodzajów terminów (od 1.2.0): 0 brak, 1 podgląd, 2 edycja. Brak wiersza = brak dostępu.
+CREATE TABLE IF NOT EXISTS category_permissions (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+    level INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(user_id, category_id)
+);
+-- Dane wrażliwe i eksport (od 1.2.0): klucze z access.SENSITIVE.
+CREATE TABLE IF NOT EXISTS user_access (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(user_id, key)
+);
+
+-- Zgłoszenia usterek pojazdów i maszyn (od 1.2.0).
+CREATE TABLE IF NOT EXISTS defect_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module TEXT NOT NULL,
+    object_id INTEGER NOT NULL,
+    reporter_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reporter_name TEXT,
+    description TEXT NOT NULL,
+    meter INTEGER,
+    status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','accepted','done','rejected')),
+    answer TEXT,
+    handled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    history_id INTEGER REFERENCES service_history(id) ON DELETE SET NULL,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_defects_obj ON defect_reports(module, object_id);
+CREATE TABLE IF NOT EXISTS defect_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id INTEGER NOT NULL REFERENCES defect_reports(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    username TEXT,
+    kind TEXT NOT NULL DEFAULT 'comment',
+    text TEXT,
+    created_at TEXT
+);
+
+-- Alerty bezpieczeństwa dla właścicieli i znane urządzenia (od 1.2.0).
+CREATE TABLE IF NOT EXISTS security_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    user_id INTEGER,
+    text TEXT NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS known_devices (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device TEXT NOT NULL,
+    first_seen TEXT,
+    last_seen TEXT,
+    ip TEXT,
+    user_agent TEXT,
+    PRIMARY KEY(user_id, device)
+);
+
 -- Nieudane logowania wg adresu IP (od 1.0.2) – zamiast blokowania kont.
+-- Od 1.2.0 także wg konta (klucz „u:login”): spowolnienie bez trwałej blokady.
 CREATE TABLE IF NOT EXISTS login_throttle (
     ip TEXT PRIMARY KEY,
     fails INTEGER NOT NULL DEFAULT 0,
@@ -328,6 +390,8 @@ def connect():
     conn = sqlite3.connect(config.DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # Usunięte dane są nadpisywane zerami – nie zostają w wolnych stronach pliku (od 1.2.0).
+    conn.execute("PRAGMA secure_delete = ON")
     return conn
 
 
@@ -361,6 +425,11 @@ def execute(sql, params=()):
         return cur.lastrowid
 
 
+def execute_rowcount(sql, params=()):
+    with tx() as c:
+        return c.execute(sql, params).rowcount
+
+
 def _restrict_data_dir():
     """Linux/AppImage: folder danych niedostępny dla innych kont systemu (bez praw dla „others”)."""
     if os.name != "posix":
@@ -374,7 +443,7 @@ def _restrict_data_dir():
 
 
 # Numer wersji schematu bazy (PRAGMA user_version). Podnosimy przy każdej zmianie danych.
-SCHEMA_VERSION = 112
+SCHEMA_VERSION = 120
 
 NEW_COLUMNS = {
     "employees": [
@@ -384,7 +453,14 @@ NEW_COLUMNS = {
     ],
     "attachments": [("category", "TEXT"), ("history_id", "INTEGER REFERENCES service_history(id) ON DELETE CASCADE")],
     "audit_log": [("object_id", "INTEGER")],
+    "terms": [("category_id", "INTEGER REFERENCES categories(id) ON DELETE SET NULL")],
+    "categories": [("responsible_employee_id", "INTEGER REFERENCES employees(id) ON DELETE SET NULL")],
+    "users": [("calendar_token_hash", "TEXT")],
+    # od 1.2.0: którą drogą powstała sesja (https / lokalny / http) – sesje z sieci przez HTTP kończą się po „Wymagaj HTTPS”
+    "sessions": [("kanal", "TEXT")],
 }
+# Kolumny dodawane po tabelach, do których się odwołują (zgłoszenia usterek).
+NEW_COLUMNS_LATE = {"attachments": [("defect_id", "INTEGER REFERENCES defect_reports(id) ON DELETE CASCADE")]}
 
 
 class NewerDatabase(Exception):
@@ -452,6 +528,48 @@ def _upgrade_111(c):
                 c.execute("INSERT OR IGNORE INTO history_kinds(module,key,name,sort) VALUES(?,?,?,?)", (module, key, name, i))
 
 
+def _upgrade_120(c):
+    """1.2.0: numer rodzaju w terminach i uprawnienia do rodzajów. Istniejące konta zachowują dotychczasowy dostęp."""
+    leave_cat = config.LEAVE_TERM_CATEGORY
+    # Terminy z rodzajem spoza listy dostają rodzaj na liście – inaczej zniknęłyby osobom, które je dziś widzą.
+    for r in c.execute("SELECT DISTINCT module, category FROM terms WHERE category NOT IN "
+                       "(SELECT name FROM categories WHERE categories.module=terms.module)").fetchall():
+        if r["module"] == "employees" and r["category"] == leave_cat:
+            continue
+        c.execute("INSERT OR IGNORE INTO categories(module,name,sort) VALUES(?,?,90)", (r["module"], r["category"]))
+    c.execute("UPDATE terms SET category_id=(SELECT id FROM categories k WHERE k.module=terms.module AND k.name=terms.category) "
+              "WHERE category_id IS NULL")
+    cats = c.execute("SELECT id, module FROM categories").fetchall()
+    for u in c.execute("SELECT id FROM users WHERE role='user'").fetchall():
+        p = {r["module"]: r for r in c.execute("SELECT * FROM user_permissions WHERE user_id=?", (u["id"],))}
+        view = {m: bool(r["can_view"]) for m, r in p.items()}
+        edit = {m: bool(r["can_view"] and r["can_edit"]) for m, r in p.items()}
+        for k in cats:
+            if view.get(k["module"]):
+                c.execute("INSERT OR IGNORE INTO category_permissions(user_id,category_id,level) VALUES(?,?,?)",
+                          (u["id"], k["id"], 2 if edit.get(k["module"]) else 1))
+        ev, ee = view.get("employees"), edit.get("employees")
+        levels = {"costs_vehicles": 2 if edit.get("vehicles") else 0, "costs_machines": 2 if edit.get("machines") else 0,
+                  "private_notes": 2 if ee else 0, "leaves": 2 if ee else (1 if ev else 0), "sick": 2 if ee else 0,
+                  "limits": 2 if ee else (1 if ev else 0), "export": 2 if any(view.values()) else 0}
+        for key, lvl in levels.items():
+            if lvl:
+                c.execute("INSERT OR IGNORE INTO user_access(user_id,key,level) VALUES(?,?,?)", (u["id"], key, lvl))
+
+
+def _upgrade_https(c):
+    """1.2.0: własny certyfikat z wcześniejszych wersji działał na porcie programu i wyłączał HTTP dla sieci.
+    Teraz działa na osobnym porcie HTTPS; żeby nie otworzyć sieci na zwykłe HTTP, wymóg HTTPS zostaje włączony.
+    Aktualizacja sama nie włącza HTTPS, gdy własnego certyfikatu nie było."""
+    if c.execute("SELECT 1 FROM settings WHERE key='https_mode'").fetchone():
+        return
+    row = c.execute("SELECT value FROM settings WHERE key='https_cert'").fetchone()
+    key = c.execute("SELECT value FROM settings WHERE key='https_key'").fetchone()
+    if row and row[0] and key and key[0]:
+        for k, v in (("https_mode", "manual"), ("https_require", "1"), ("https_owner_tested", "aktualizacja")):
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (k, v))
+
+
 _ready = None  # plik bazy przygotowany w tym procesie
 
 
@@ -465,6 +583,7 @@ def init():
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     config.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     config.TMP_DIR.mkdir(parents=True, exist_ok=True)
+    fp, stored = _load_key()
     if _needs_upgrade():
         # Najpierw kopia. Gdy się nie uda (np. brak miejsca), program nie zmienia bazy i zgłasza błąd.
         from . import services
@@ -482,14 +601,27 @@ def init():
             for name, decl in cols:
                 if name not in have:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+        for table, cols in NEW_COLUMNS_LATE.items():
+            have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+            for name, decl in cols:
+                if name not in have:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
         c.execute("CREATE INDEX IF NOT EXISTS idx_audit_obj ON audit_log(module, object_id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_terms_cat ON terms(category_id)")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_cal ON users(calendar_token_hash)")
         version = c.execute("PRAGMA user_version").fetchone()[0]
         if version < SCHEMA_VERSION:
             if version < 111:
                 _upgrade_111(c)
             if version < 110:  # po rodzajach, bo historia z terminów z nich korzysta
                 _upgrade_110(c)
+            if version < 120:
+                _upgrade_120(c)
+            if os.environ.get("NIEZAPOMINAJKA_TEST_PRZERWIJ_MIGRACJE") == "1":
+                # Tylko testy: symulacja awarii w trakcie aktualizacji bazy (np. zanik prądu).
+                raise RuntimeError("Przerwana aktualizacja bazy (test).")
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        _upgrade_https(c)
         for k, v in config.DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
         if not c.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
@@ -505,6 +637,7 @@ def init():
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('program_version',?)", (config.APP_VERSION,))
         # 1.0.2: konta nie są już blokowane po błędnych hasłach – zdejmujemy stare blokady.
         c.execute("UPDATE users SET locked_until=NULL, failed_attempts=0 WHERE locked_until IS NOT NULL OR failed_attempts<>0")
+    _init_secrets(fp, stored)
     # 1.0.2: klucz podpisu ciasteczek nie jest już potrzebny (sesje są na serwerze).
     try:
         (config.DATA_DIR / "klucz_sesji.txt").unlink(missing_ok=True)
@@ -517,11 +650,83 @@ def init():
 
 
 def get_settings():
-    return {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")}
+    """Ustawienia; sekrety (hasło SMTP, tokeny) są w bazie zaszyfrowane i tu odszyfrowywane."""
+    out = {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")}
+    for k in config.SECRET_SETTINGS:
+        if out.get(k):
+            out[k] = sekrety.decrypt(k, out[k])
+    return out
 
 
 def set_setting(key, value):
+    if key in config.SECRET_SETTINGS:
+        value = sekrety.encrypt(key, value)
     execute(
         "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (key, value),
     )
+
+
+def reveal(field, value):
+    """Odczyt pola, które może być zaszyfrowane (szyfrowanie sekretów – app/sekrety.py)."""
+    return sekrety.decrypt(field, value)
+
+
+def _has_encrypted(c):
+    return bool(c.execute("SELECT 1 FROM settings WHERE value LIKE 'enc:v1:%' UNION ALL "
+                          "SELECT 1 FROM users WHERE totp_secret LIKE 'enc:v1:%' OR calendar_token LIKE 'enc:v1:%' LIMIT 1").fetchone())
+
+
+def _load_key():
+    """Wczytuje klucz szyfrujący przed jakąkolwiek zmianą bazy (także przed kopią „przed-aktualizacją”)."""
+    stored, has_enc = None, False
+    if config.DB_PATH.exists():
+        conn = connect()
+        try:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
+                row = conn.execute("SELECT value FROM settings WHERE key=?", (sekrety.FINGERPRINT_SETTING,)).fetchone()
+                stored = row[0] if row else None
+                try:
+                    has_enc = _has_encrypted(conn)
+                except sqlite3.OperationalError:
+                    has_enc = False
+        finally:
+            conn.close()
+    return sekrety.load(stored, allow_create=not stored and not has_enc)[0], stored
+
+
+def _init_secrets(fp, stored):
+    """Zaszyfrowanie sekretów zapisanych jawnie przez starsze wersje (od 1.2.0)."""
+    with tx() as c:
+        if not stored:
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (sekrety.FINGERPRINT_SETTING, fp))
+        changed = 0
+        for k in config.SECRET_SETTINGS:
+            r = c.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
+            if r and r[0] and not sekrety.is_encrypted(r[0]):
+                c.execute("UPDATE settings SET value=? WHERE key=?", (sekrety.encrypt(k, r[0]), k))
+                changed += 1
+        for u in c.execute("SELECT id, totp_secret, calendar_token FROM users").fetchall():
+            if u["totp_secret"] and not sekrety.is_encrypted(u["totp_secret"]):
+                c.execute("UPDATE users SET totp_secret=? WHERE id=?", (sekrety.encrypt("totp_secret", u["totp_secret"]), u["id"]))
+                changed += 1
+            if u["calendar_token"] and not sekrety.is_encrypted(u["calendar_token"]):
+                tok = u["calendar_token"]
+                c.execute("UPDATE users SET calendar_token=?, calendar_token_hash=? WHERE id=?",
+                          (sekrety.encrypt("calendar_token", tok), sekrety.token_hash(tok), u["id"]))
+                changed += 1
+        if changed:
+            # Sesje z poprzedniej wersji mogły mieć jawne dane (konfiguracja 2FA, kod odzyskiwania).
+            c.execute("DELETE FROM sessions")
+        scrubbed = c.execute("SELECT value FROM settings WHERE key='secrets_scrubbed'").fetchone()
+        need_scrub = changed or not scrubbed
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('secrets_scrubbed','1')")
+    if need_scrub:
+        # Stare jawne wartości mogły zostać w wolnych stronach pliku i w dzienniku WAL – przepisujemy bazę.
+        conn = connect()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()

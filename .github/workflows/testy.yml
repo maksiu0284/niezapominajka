@@ -1,19 +1,39 @@
+# Testy przy każdej zmianie i co tydzień: testy programu, pip-audit, Bandit oraz porównanie
+# wersji Pythona, OpenSSL i SQLite (alerty Dependabot ich nie obejmują).
 name: Testy programu
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'   # poniedziałek rano
 permissions:
   contents: read
 jobs:
   pytest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.12'
-      - run: python -m pip install -r requirements.txt pytest httpx
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15.3'
+      - run: python -m pip install --require-hashes -r wymagania/testy.txt
       - run: python -m compileall -q app run.py
+      - name: Przeglądarka do testów wyglądu i formularzy (Playwright)
+        run: python -m playwright install --with-deps chromium-headless-shell
       - run: python -m pytest -q
+      - name: Znane luki w bibliotekach (pip-audit)
+        run: |
+          python -m pip_audit --strict -r requirements.txt -r wymagania/testy.txt --progress-spinner off
+          # Paczki tylko dla Windows (np. Pillow do ikony w zasobniku) – bez znaczników platformy, żeby nie zostały pominięte.
+          sed -E "s/ ?; sys_platform == 'win32'//" wymagania/windows.txt > "$RUNNER_TEMP/windows-wszystkie.txt"
+          # Wyjątek zatwierdzony przez właściciela 2026-12-28: Pillow GHSA-rr9w-vmjp-9cg9 – dzielenie w ImageMath, bez poprawionej
+          # wersji. Pillow służy tylko do ikony w zasobniku Windows (pystray), program nie używa ImageMath. Usunąć po wydaniu poprawki.
+          python -m pip_audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/windows-wszystkie.txt" --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
+      - name: Analiza kodu (Bandit)
+        run: python -m bandit -q -r app run.py -c wymagania/bandit.yml
+      - name: Python, OpenSSL i SQLite w paczkach
+        run: python packaging/wersje_skladnikow.py

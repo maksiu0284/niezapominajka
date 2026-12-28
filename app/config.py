@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Niezapominajka"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 APP_TAGLINE = "Przypominajka ważnych terminów w firmie"
 AUTHOR = "Maksymilian Staszewski"
 AUTHOR_EMAIL = "maksymilianstaszewski@gmail.com"
@@ -63,7 +63,10 @@ PORTABLE = FROZEN and os.name == "nt" and "program files" not in str(Path(sys.ex
 
 LOGIN_FREE_FAILS = 5        # tyle błędów z jednego adresu bez opóźnienia
 LOGIN_MAX_DELAY = 15 * 60   # najdłuższe opóźnienie kolejnej próby (sekundy)
+LOGIN_ACCOUNT_MAX_DELAY = 5 * 60  # od 1.2.0: najdłuższe opóźnienie dla jednego konta (próby z wielu adresów)
 SESSION_HOURS = 12
+# od 1.2.0: właściciel wylogowany po 30 minutach bezczynności (zmienna NIEZAPOMINAJKA_BEZCZYNNOSC_MIN zmienia czas)
+OWNER_IDLE_MINUTES = float(os.environ.get("NIEZAPOMINAJKA_BEZCZYNNOSC_MIN") or 30)
 BACKUP_KEEP = 14
 
 USER_CHANNELS = {
@@ -297,6 +300,12 @@ DEFAULT_SETTINGS = {
     "public_url": "",
     "https_cert": "",
     "https_key": "",
+    # HTTPS w sieci lokalnej (od 1.2.0): off / local (urząd programu) / manual (własny certyfikat)
+    "https_mode": "off",
+    "https_port": "8443",
+    "https_require": "0",
+    "https_owner_tested": "",
+    "https_alerts": "",
     # Logowanie dwuetapowe
     "twofa_enabled": "0",
 }

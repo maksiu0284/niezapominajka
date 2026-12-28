@@ -72,7 +72,7 @@
     <a class="t-title" href="/terminy/{{ t.id }}">{{ t.display_title }}</a>
     <div class="t-meta">
       {% if show_object %}<span class="mtag"><span class="mdot" style="width:6px;height:6px;border-radius:50%"></span>{{ t.object_name }}</span>{% endif %}
-      {% if t.responsible_name %}<span title="Osoba odpowiedzialna">{{ icon("user") }}{{ t.responsible_name }}</span>{% endif %}
+      {% if t.responsible_name and not (show_object and t.module == "employees" and t.responsible_employee_id == t.object_id) %}<span title="Osoba odpowiedzialna">{{ icon("user") }}{{ t.responsible_name }}</span>{% endif %}
       {% if t.recurring %}<span title="Termin cykliczny">{{ icon("repeat") }}co {{ t.interval_value }} {{ UNITS[t.interval_unit] }}</span>{% endif %}
       {% if t.amount %}<span>{{ "%.2f"|format(t.amount) }} zł</span>{% endif %}
     </div>
@@ -83,10 +83,10 @@
       <div class="left">{{ t.left_label }}</div>
     </div>
     <div class="acts no-print">
-      {% if t.status == "open" and perms[t.module].notify %}
+      {% if t.status == "open" and perms[t.module].notify and (not acc or acc.term_level(t) >= 1) %}
       <button type="button" class="btn btn-sm btn-icon btn-sms" data-notify="{{ t.id }}" title="Powiadom SMS / e-mail" aria-label="Powiadom">{{ icon("sms") }}</button>
       {% endif %}
-      {% if t.status == "open" and perms[t.module].edit %}
+      {% if t.status == "open" and (acc.term_level(t) >= 2 if acc else perms[t.module].edit) %}
       <a class="btn btn-sm btn-icon btn-done" href="/terminy/{{ t.id }}/wykonane" title="Oznacz jako wykonane" aria-label="Wykonane">{{ icon("check") }}</a>
       {% endif %}
     </div>
@@ -193,8 +193,8 @@
   <textarea name="h_description" id="h_description" rows="3">{{ v.description or "" }}</textarea></div>
 <div class="field"><label for="h_contractor">Wykonawca</label>
   <input type="text" name="h_contractor" id="h_contractor" value="{{ v.contractor or '' }}"></div>
-<div class="field"><label for="h_cost">Koszt (zł)</label>
-  <input type="text" inputmode="decimal" name="h_cost" id="h_cost" value="{{ v.cost|cost_input if v.cost is defined else '' }}" autocomplete="off"></div>
+{% if not acc or acc.costs(module, 2) %}<div class="field"><label for="h_cost">Koszt (zł)</label>
+  <input type="text" inputmode="decimal" name="h_cost" id="h_cost" value="{{ v.cost|cost_input if v.cost is defined else '' }}" autocomplete="off"></div>{% endif %}
 <div class="field"><label for="h_invoice">Nr faktury</label>
   <input type="text" name="h_invoice" id="h_invoice" value="{{ v.invoice or '' }}"></div>
 <div class="field"><label for="h_result">Wynik</label>
@@ -214,8 +214,35 @@
 
 {% macro panel_tabs(active) %}
 <nav class="tabs no-print" aria-label="Panel właściciela">
-  {% for href, key, label in [("/panel", "index", "Przegląd"), ("/panel/uzytkownicy", "users", "Użytkownicy"), ("/panel/rodzaje", "cats", "Rodzaje spraw"), ("/panel/pola", "fields", "Własne pola"), ("/panel/ustawienia", "settings", "Ustawienia"), ("/panel/powiadomienia", "notify", "Powiadomienia"), ("/panel/dostep-zdalny", "remote", "Dostęp zdalny"), ("/panel/import", "import", "Import"), ("/panel/kopie", "backups", "Kopie zapasowe"), ("/panel/dziennik", "audit", "Dziennik zdarzeń")] %}
+  {% for href, key, label in [("/panel", "index", "Przegląd"), ("/panel/uzytkownicy", "users", "Użytkownicy"), ("/panel/rodzaje", "cats", "Rodzaje spraw"), ("/panel/pola", "fields", "Własne pola"), ("/panel/ustawienia", "settings", "Ustawienia"), ("/panel/powiadomienia", "notify", "Powiadomienia"), ("/panel/https", "https", "HTTPS"), ("/panel/dostep-zdalny", "remote", "Dostęp zdalny"), ("/panel/import", "import", "Import"), ("/panel/kopie", "backups", "Kopie zapasowe"), ("/panel/dziennik", "audit", "Dziennik zdarzeń"), ("/panel/bezpieczenstwo", "alerts", "Alerty")] %}
   <a href="{{ href }}" class="{{ 'active' if active == key }}">{{ label }}</a>
   {% endfor %}
 </nav>
+{% endmacro %}
+
+{# Z2: ponowne potwierdzenie hasłem (i kodem 2FA) przed ważną zmianą. Pokazywane, gdy minęło 5 minut od ostatniego. #}
+{% macro reauth(inline=False, what="") %}
+{% if needs_reauth is not defined or needs_reauth %}
+{% set code2fa = user.totp_enabled and settings.twofa_enabled == "1" %}
+{% set rid = "ra" ~ (range(10000000)|random) %}
+{% if inline %}<span class="reauth-inline"><input type="password" name="confirm_password" autocomplete="current-password" required placeholder="Twoje hasło" aria-label="Twoje hasło{{ ' – ' ~ what if what }} (potwierdzenie)">
+{% if code2fa %}<input name="confirm_code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required placeholder="Kod z aplikacji" aria-label="Kod z aplikacji{{ ' – ' ~ what if what }} (potwierdzenie)">{% endif %}</span>
+{% else %}
+<div class="reauth card card-pad mt-2">
+  <p class="small">{{ icon("lock") }} {% if what %}Potwierdź {{ what }}: podaj{% else %}Ta zmiana wymaga potwierdzenia – podaj{% endif %} swoje hasło{% if code2fa %} i aktualny kod z aplikacji (logowanie dwuetapowe){% endif %}. Przez 5 minut po potwierdzeniu nie trzeba ich podawać ponownie.</p>
+  <div class="form-grid reauth-grid">
+    <div class="field"><label for="{{ rid }}p">Twoje hasło</label><input type="password" name="confirm_password" id="{{ rid }}p" autocomplete="current-password"></div>
+    {% if code2fa %}<div class="field"><label for="{{ rid }}c">Kod z aplikacji</label><input name="confirm_code" id="{{ rid }}c" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></div>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% endif %}
+{% endmacro %}
+{% macro session_rows(list, action) %}
+<div class="table-wrap"><table class="table resp"><thead><tr><th>Urządzenie</th><th>Adres</th><th>Ostatnio</th><th></th></tr></thead><tbody>
+{% for x in list %}<tr><td data-l="Urządzenie">{{ (x.user_agent or "—")|truncate(70) }}{% if x.current %} <span class="pill">to urządzenie</span>{% endif %}</td>
+<td data-l="Adres">{{ x.ip or "—" }}</td><td data-l="Ostatnio">{{ x.last_seen|dt if x.last_seen else "—" }}</td>
+<td>{% if not x.current %}<form method="post" action="{{ action|replace('SID', x.sid) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm" type="submit">{{ icon("logout") }}Wyloguj</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">Brak aktywnych sesji.</td></tr>{% endfor %}
+</tbody></table></div>
 {% endmacro %}

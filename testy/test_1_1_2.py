@@ -1,4 +1,5 @@
 """Zmiany z wersji 1.1.2: poprawki z listy błędów i audytu."""
+from app.db import SCHEMA_VERSION as db_wersja
 import datetime as dt
 import io
 import os
@@ -43,7 +44,7 @@ def test_starsza_baza_bez_polskiej_konsoli(tmp_path):
     r = subprocess.run([sys.executable, "-c", kod], cwd=ROOT, capture_output=True,
                        env={**os.environ, "PYTHONIOENCODING": "cp1252", "NIEZAPOMINAJKA_DANE": str(dane)})
     assert r.returncode == 0, r.stderr
-    assert sqlite3.connect(dane / "niezapominajka.db").execute("pragma user_version").fetchone() == (112,)
+    assert sqlite3.connect(dane / "niezapominajka.db").execute("pragma user_version").fetchone() == (db_wersja,)
 
 
 def test_baza_z_nowszej_wersji(tmp_path):
@@ -185,28 +186,33 @@ assert a['sent']>=1 and b['sent']==0 and b['repeated']>=1 and len(wyslane)==a['s
 
 
 def test_https(prog, tmp_path):
+    """Od 1.2.0 własny certyfikat podaje się w Panel → HTTPS; wadliwe pliki nie są zapisywane."""
     s, c = prog
     zly = tmp_path / "zly.pem"; zly.write_text("to nie certyfikat")
-    dane = {"remote_mode": "proxy", "public_url": "https://firma.example", "https_cert": str(zly), "https_key": str(zly)}
-    html = c.post("/panel/dostep-zdalny", dane).text
+    c.get("/panel/https")
+    dane = {"https_cert": str(zly), "https_key": str(zly), "https_port": "18999", "confirm_password": PW}
+    html = c.post("/panel/https/wlasny", dane).text
     assert s.q("select value from settings where key='https_cert'") in ([], [("",)])
-    assert str(zly) in html or "certyfikat" in html.lower()
-    c.post("/panel/dostep-zdalny", {**dane, "https_cert": str(tmp_path / "brak.pem"), "https_key": str(tmp_path / "brak.key")})
+    assert s.q("select value from settings where key='https_mode'") in ([], [("off",)])
+    assert "certyfikat" in html.lower() or "dwuetapowego" in html
+    # dostęp zdalny nie zmienia już plików certyfikatu
+    c.get("/panel/dostep-zdalny")
+    c.post("/panel/dostep-zdalny", {"remote_mode": "off", "public_url": "", "https_cert": str(zly), "https_key": str(zly)})
     assert s.q("select value from settings where key='https_cert'") in ([], [("",)])
 
 
 def test_https_dziala_i_ostrzega(tmp_path):
+    """Własny certyfikat z wcześniejszej wersji, którego już nie ma: program NIE wraca po cichu do HTTP dla sieci."""
     dane = baza("1.1.0", tmp_path / "dane")
     wynik = w_folderze(dane, """
 from app import db, services as svc
 db.init()
 print(svc.tls_files({'https_cert':'','https_key':''}))
-print(svc.tls_files({'https_cert':'/brak/a.pem','https_key':'/brak/b.pem'}))
 assert svc.tls_files({'https_cert':'/brak/a.pem','https_key':'/brak/b.pem'})[2]
 assert not svc.tls_files({})[2]
 assert svc.lan_url().startswith('http://')
-svc.RUN['scheme']='https'; assert svc.lan_url().startswith('https://')
 db.set_setting('https_cert','/brak/a.pem'); db.set_setting('https_key','/brak/b.pem')
+db.set_setting('https_mode','manual'); db.set_setting('https_require','1')
 """)
     assert wynik
     with Serwer(dane) as s:
@@ -276,9 +282,11 @@ def test_kreator_zero(tmp_path):
         html = c.get("/kreator").text
         assert (pole(html, "remind_days"), pole(html, "urgent_days")) == ("30", "7")
         # 0 dni przypomnienia jest poza zakresem 1–365: ma być błąd, a nie cicha zamiana na 30.
-        html = c.post("/kreator/firma", {"company_name": "Firma Testowa", "remind_days": "0", "urgent_days": "0"}).text
+        kod = re.search(r"[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2,}", (tmp_path / "dane" / "kod-instalacyjny.txt").read_text())[0]
+        html = c.post("/kreator/firma", {"company_name": "Firma Testowa", "remind_days": "0", "urgent_days": "0",
+                                         "install_code": kod}).text
         assert "1–365" in html and (pole(html, "remind_days"), pole(html, "urgent_days")) == ("0", "0")
-        c.post("/kreator/firma", {"company_name": "Firma Testowa", "remind_days": "14", "urgent_days": "0"})
+        c.post("/kreator/firma", {"company_name": "Firma Testowa", "remind_days": "14", "urgent_days": "0", "install_code": kod})
         c.post("/kreator/wlasciciel", {"full_name": "Jan Testowy", "username": "szef", "password": PW, "password2": PW})
         assert s.q("select key,value from settings where key in ('remind_days','urgent_days') order by key") == [
             ("remind_days", "14"), ("urgent_days", "0")]
@@ -333,16 +341,16 @@ def test_port_w_instalatorze(tmp_path):
     """Skrypty na atrapach systemctl i ufw, ze ścieżkami przeniesionymi do folderu testu."""
     linux = ROOT / "packaging" / "linux"
     k = tmp_path / "paczka"; b = tmp_path / "bin"; r = tmp_path / "root"
-    for d in (k / "python", k / "app", b, r / "etc/systemd/system", r / "opt", r / "var/lib"):
+    for d in (k / "python", k / "app", b, r / "etc/systemd/system", r / "opt", r / "var/lib", r / "usr/local/bin"):
         d.mkdir(parents=True)
-    for n in ("install.sh", "uninstall.sh", "niezapominajka.service"):
+    for n in ("install.sh", "uninstall.sh", "niezapominajka.service", "niezapominajka-https"):
         t = (linux / n).read_text(encoding="utf-8")
-        for p in ("/etc/systemd", "/opt/niezapominajka", "/var/lib/niezapominajka"):
+        for p in ("/etc/systemd", "/opt/niezapominajka", "/var/lib/niezapominajka", "/usr/local/bin"):
             t = t.replace(p, str(r) + p)
         (k / n).write_text(t, encoding="utf-8")
     atrapy = {"systemctl": "exit 0", "useradd": "exit 0", "chown": "exit 0", "sleep": "exit 0", "hostname": "echo 10.0.0.1",
               "id": "[ \"$1\" = -u ] && echo 0; exit 0",
-              "ufw": f"echo \"$*\" >> {tmp_path}/ufw.log\n[ \"$1\" = status ] && printf 'Status: active\\n8123/tcp   ALLOW   Anywhere   # Niezapominajka\\n9000/tcp   ALLOW   Anywhere\\n'; exit 0"}
+              "ufw": f"echo \"$*\" >> {tmp_path}/ufw.log\n[ \"$2\" = numbered ] && printf '[ 1] 8443/tcp   ALLOW IN   192.168.0.0/16   # Niezapominajka HTTPS\\n[ 2] 9443/tcp   ALLOW IN   Anywhere\\n' && exit 0\n[ \"$1\" = status ] && printf 'Status: active\\n8123/tcp   ALLOW   Anywhere   # Niezapominajka\\n9000/tcp   ALLOW   Anywhere\\n'; exit 0"}
     for n, t in atrapy.items():
         (b / n).write_text("#!/bin/sh\n" + t + "\n"); (b / n).chmod(0o755)
     env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}"}
@@ -361,6 +369,8 @@ def test_port_w_instalatorze(tmp_path):
     run("uninstall.sh")
     log = (tmp_path / "ufw.log").read_text()
     assert "delete allow 8123/tcp" in log and "9000" not in log and not unit.exists()
+    assert not (r / "usr/local/bin/niezapominajka-https").exists()
+    assert "--force delete 1" in log and "delete 2" not in log
 
 
 def test_wylaczenie_tailscale_nie_rusza_innych_uslug(tmp_path):

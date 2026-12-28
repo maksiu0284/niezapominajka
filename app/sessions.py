@@ -10,7 +10,7 @@ import time
 from http.cookies import SimpleCookie
 from urllib.parse import urlparse
 
-from . import config, db
+from . import config, db, sekrety
 
 COOKIE = "niezapominajka_sid"
 OLD_COOKIES = ("niezapominajka_sesja",)  # ciasteczko podpisane z wersji 1.0.0–1.0.1
@@ -24,14 +24,40 @@ def _now():
     return time.time()
 
 
-def _load(token):
+def channel(scope) -> str:
+    """Którą drogą przyszło żądanie: https (bezpośrednio albo przez pośrednika na tym komputerze),
+    lokalny (HTTP z tego komputera) albo http (zwykłe HTTP z sieci)."""
+    if is_https(scope):
+        return "https"
+    peer = scope.get("nz_peer")
+    if peer is None:
+        peer = (scope.get("client") or ("", 0))[0]
+    return "lokalny" if peer in ("127.0.0.1", "::1") else "http"
+
+
+def _https_required():
+    try:
+        from . import https_lan
+        return https_lan.required()
+    except Exception:
+        return False
+
+
+def _load(token, scope=None):
     if not token or len(token) > 100:
         return None
-    row = db.one("SELECT data, expires_at FROM sessions WHERE id=?", (_hash(token),))
+    row = db.one("SELECT data, expires_at, kanal FROM sessions WHERE id=?", (_hash(token),))
     if not row or row["expires_at"] < _now():
         return None
+    if row["kanal"] not in ("https", "lokalny") and _https_required():
+        # Sesja założona albo użyta z sieci przez zwykłe HTTP – po włączeniu wymogu HTTPS już nie działa.
+        _delete(token)
+        return None
+    if scope is not None and row["kanal"] != "http" and channel(scope) == "http":
+        db.execute("UPDATE sessions SET kanal='http' WHERE id=?", (_hash(token),))
     try:
-        return json.loads(row["data"] or "{}")
+        # Od 1.2.0 dane sesji (m.in. klucz 2FA w trakcie konfiguracji, kod odzyskiwania) są zaszyfrowane.
+        return json.loads(sekrety.decrypt("session", row["data"] or "") or "{}")
     except ValueError:
         return {}
 
@@ -42,13 +68,14 @@ def _save(token, data, scope):
     ip = (scope.get("client") or ("", 0))[0]
     exp = _now() + config.SESSION_HOURS * 3600
     db.execute(
-        """INSERT INTO sessions(id, user_id, data, created_at, last_seen, expires_at, ip, user_agent)
-           VALUES(?,?,?,?,?,?,?,?)
+        """INSERT INTO sessions(id, user_id, data, created_at, last_seen, expires_at, ip, user_agent, kanal)
+           VALUES(?,?,?,?,?,?,?,?,?)
            ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, data=excluded.data,
                 last_seen=excluded.last_seen, expires_at=excluded.expires_at, ip=excluded.ip,
-                user_agent=excluded.user_agent""",
-        (_hash(token), data.get("uid"), json.dumps(data, ensure_ascii=False, default=str),
-         db.now_str(), db.now_str(), exp, ip, ua),
+                user_agent=excluded.user_agent,
+                kanal=CASE WHEN excluded.kanal='http' THEN 'http' ELSE sessions.kanal END""",
+        (_hash(token), data.get("uid"), sekrety.encrypt("session", json.dumps(data, ensure_ascii=False, default=str)),
+         db.now_str(), db.now_str(), exp, ip, ua, channel(scope)),
     )
 
 
@@ -65,8 +92,33 @@ def delete_user_sessions(user_id, except_token_hash=None):
         db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
 
 
+def list_user_sessions(user_id, current_hash=None):
+    """Z5: lista sesji konta (urządzenia) do panelu i profilu. sid = początek skrótu identyfikatora."""
+    rows = db.query("SELECT id, created_at, last_seen, ip, user_agent FROM sessions WHERE user_id=? AND expires_at>? "
+                    "ORDER BY last_seen DESC", (user_id, _now()))
+    for r in rows:
+        r["sid"] = r["id"][:16]
+        r["current"] = bool(current_hash) and r["id"] == current_hash
+        r.pop("id")
+    return rows
+
+
+def delete_session(user_id, sid):
+    if not sid or len(sid) < 16:
+        return 0
+    rows = db.query("SELECT id FROM sessions WHERE user_id=? AND substr(id,1,16)=?", (user_id, sid[:16]))
+    for r in rows:
+        db.execute("DELETE FROM sessions WHERE id=?", (r["id"],))
+    return len(rows)
+
+
 def count_user_sessions(user_id):
     return db.one("SELECT COUNT(*) n FROM sessions WHERE user_id=? AND expires_at>?", (user_id, _now()))["n"]
+
+
+def end_http_sessions():
+    """Po włączeniu wymogu HTTPS: koniec sesji założonych albo używanych z sieci przez zwykłe HTTP."""
+    return db.execute_rowcount("DELETE FROM sessions WHERE kanal IS NULL OR kanal NOT IN ('https','lokalny')")
 
 
 def purge_expired():
@@ -117,7 +169,7 @@ class ServerSessionMiddleware:
         except Exception:
             pass
         token = cookie[COOKIE].value if COOKIE in cookie else None
-        data = _load(token)
+        data = _load(token, scope)
         had_old = any(k in cookie for k in OLD_COOKIES)
         if data is None:
             token, data = None, {}

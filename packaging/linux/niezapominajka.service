@@ -8,19 +8,46 @@ Type=simple
 User=niezapominajka
 Group=niezapominajka
 Environment=NIEZAPOMINAJKA_DANE=/var/lib/niezapominajka
+Environment=NIEZAPOMINAJKA_KLUCZ=/var/lib/niezapominajka-klucz
 Environment=NIEZAPOMINAJKA_PORT=8000
+Environment=NIEZAPOMINAJKA_HOST=0.0.0.0
 Environment=PYTHONDONTWRITEBYTECODE=1
 WorkingDirectory=/opt/niezapominajka
 ExecStart=/opt/niezapominajka/python/bin/python3 -s /opt/niezapominajka/app/run.py --serwer
 Restart=on-failure
 RestartSec=5
-# 3 = baza pochodzi z nowszej wersji programu; ponowne uruchamianie nic nie zmieni.
-RestartPreventExitStatus=3
+# 3 = baza z nowszej wersji programu, 4 = brak klucza szyfrującego; ponowne uruchamianie nic nie zmieni.
+RestartPreventExitStatus=3 4
+# Pliki danych tylko dla konta programu (od 1.2.0).
+UMask=0077
+# Ograniczenia usługi (od 1.2.0) – program potrzebuje tylko swoich folderów i sieci.
 NoNewPrivileges=true
-ProtectSystem=full
+ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/niezapominajka
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# Od 1.2.0 także urząd i certyfikat HTTPS: /var/lib/niezapominajka/https (klucze zaszyfrowane, prawa 600).
+# HTTPS w sieci lokalnej (port 8443) włącza: sudo niezapominajka-https wlacz – adresy wykrywane bez AF_NETLINK.
+ReadWritePaths=/var/lib/niezapominajka /var/lib/niezapominajka-klucz
 
 [Install]
 WantedBy=multi-user.target

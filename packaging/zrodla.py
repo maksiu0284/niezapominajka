@@ -12,12 +12,12 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRS = {"app", "testy", "packaging", ".github"}
+DIRS = {"app", "testy", "packaging", ".github", "wymagania"}
 FILES = {".gitignore", "CHANGELOG.md", "LICENSE", "README.md", "PUBLIKACJA.md", "WYDANIE.md", "pytest.ini", "run.py",
-         "requirements.txt", "requirements-desktop.txt", "start.bat", "start.sh", "wydaj-wersje.sh", "opublikuj-wersje.sh"}
+         "requirements.txt", "SECURITY.md", "start.bat", "start.sh", "wydaj-wersje.sh", "opublikuj-wersje.sh"}
 EXT = {".py", ".js", ".css", ".html", ".png", ".svg", ".ico", ".webmanifest", ".json", ".sh", ".yml", ".iss", ".spec", ".bat",
-       ".txt", ".desktop", ".service", ".sql", ".woff2", ".md"}
-BAD = {"dane", "kopie", "zalaczniki", "certyfikaty", "niezapominajka.db"}
+       ".txt", ".in", ".desktop", ".service", ".sql", ".woff2", ".md"}
+BAD = {"dane", "dane-klucz", "kopie", "zalaczniki", "certyfikaty", "niezapominajka.db"}
 SECRET = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{32,}|github_pat_[A-Za-z0-9_]{40,}")
 
 
@@ -34,7 +34,7 @@ def lista():
             raise SystemExit(f"Niedozwolona ścieżka: {r}")
         if not p.is_file():
             continue
-        if str(r) not in FILES and p.suffix not in EXT and p.name != "AppRun":
+        if str(r) not in FILES and p.suffix not in EXT and p.name not in ("AppRun", "niezapominajka-https"):
             raise SystemExit(f"Plik spoza listy: {r}")
         b = p.read_bytes()
         if b.startswith((b"SQLite format", b"PK\x03\x04")) or SECRET.search(b):

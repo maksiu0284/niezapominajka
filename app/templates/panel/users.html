@@ -21,7 +21,7 @@
           <span class="xs muted">{% for a, lbl in ACTIONS.items() if acts[a] %}{{ lbl|lower }}{% if not loop.last %}, {% endif %}{% endfor %}</span></div>{% endif %}{% endfor %}
         {% if not ns.any %}<span class="muted">brak – tylko własne terminy</span>{% endif %}{% endif %}</td>
       <td data-l="Pracownik">{{ u.employee_name or "—" }}</td>
-      <td data-l="Ostatnie logowanie" class="small">{{ u.last_login[:16] if u.last_login else "nigdy" }}</td>
+      <td data-l="Ostatnie logowanie" class="small">{{ u.last_login|dt if u.last_login else "nigdy" }}</td>
       <td><a class="btn btn-sm" href="/panel/uzytkownicy/{{ u.id }}">{{ icon("edit") }}Edytuj</a></td>
     </tr>
     {% endfor %}

@@ -1,0 +1,4 @@
+-r program.in
+pystray; sys_platform == "win32"
+pillow; sys_platform == "win32"
+pyinstaller

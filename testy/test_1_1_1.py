@@ -1,4 +1,6 @@
 """Zmiany z wersji 1.1.1: aktualizacja z 1.1.0, rodzaje wpisów i własne pola historii, karty, urlopy."""
+from app.config import APP_VERSION
+from app.db import SCHEMA_VERSION as db_wersja
 import datetime as dt
 import io
 import re
@@ -26,12 +28,12 @@ def opcje(html, pole="h_kind"):
 def test_aktualizacja_z_110(tmp_path):
     dane = baza("1.1.0", tmp_path / "dane")
     with Serwer(dane) as s:
-        assert s.q("pragma user_version") == [(112,)]
+        assert s.q("pragma user_version") == [(db_wersja,)]
         # Wpis usunięty wcześniej przez użytkownika nie wraca, pozostałe są bez zmian.
         assert s.q("select module,kind,meter,cost from service_history order by id") == [
             ("machines", "opony", 900, 400.0), ("vehicles", "naprawa", 120000, 250.0)]
         assert s.q("select days from leave_limits") == [(26,)]
-        assert len(list((dane / "kopie").glob("*przed-1.1.2*"))) == 1
+        assert len(list((dane / "kopie").glob(f"*przed-{APP_VERSION}*"))) == 1
         # „Opony” znikają z listy maszyn, ale stary wpis zachowuje nazwę i da się go zmienić.
         c = Klient(s, "szef")
         assert "opony" in opcje(c.get("/m/vehicles/1/historia/nowy").text)
@@ -45,7 +47,7 @@ def test_aktualizacja_z_110(tmp_path):
         c.post("/panel/rodzaje", {"action": "delete", "module": "history_vehicles",
                                   "id": s.q("select id from history_kinds where module='vehicles' and key='naprawa'")[0][0]})
     with Serwer(dane) as s:  # kolejny start: bez nowej kopii i bez przywracania usuniętych rodzajów
-        assert len(list((dane / "kopie").glob("*przed-1.1.2*"))) == 1
+        assert len(list((dane / "kopie").glob(f"*przed-{APP_VERSION}*"))) == 1
         assert s.q("select count(*) from history_kinds where module='vehicles' and key='naprawa'") == [(0,)]
         assert s.q("select count(*) from service_history") == [(2,)]
 
@@ -164,7 +166,7 @@ def test_uprawnienia(prog):
     s, c = prog
     c.get("/panel/uzytkownicy/nowy")
     c.post("/panel/uzytkownicy/nowy", {"username": "podglad", "full_name": "P", "role": "user", "password": "Tajne#Haslo2026x",
-                                       "active": 1, "notify_channel": "none", "p_vehicles_view": 1, "p_employees_view": 1})
+                                       "active": 1, "notify_channel": "none", "p_vehicles_view": 1, "p_employees_view": 1, "confirm_password": "Tajne#Haslo2026x"})
     s.q("update users set must_change_password=0")
     v = Klient(s, "podglad")
     for url in ("/panel/rodzaje", "/panel/pola", "/m/vehicles/1/historia/nowy", "/m/machines/1"):

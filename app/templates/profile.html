@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, password_field, errors_box with context %}
+{% from "macros.html" import session_rows, icon, password_field, errors_box with context %}
 {% block title %}Mój profil{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Mój profil</h1><p class="sub">Login: <strong>{{ user.username }}</strong> · {{ "Właściciel" if is_owner else "Użytkownik" }}{% if user.is_primary %} (główny){% endif %}</p></div></div>
@@ -58,7 +58,7 @@
     <div class="card card-pad stack" id="kalendarz">
       <h2>{{ icon("calendar") }} Kalendarz w telefonie</h2>
       {% if user.calendar_token %}
-      {% set cal_url = public_base() ~ "/kalendarz/" ~ user.calendar_token ~ ".ics" %}
+      {% set cal_url = public_base() ~ "/kalendarz/" ~ reveal("calendar_token", user.calendar_token) ~ ".ics" %}
       <p class="small">Dodaj ten adres w kalendarzu jako subskrypcję – terminy będą się aktualizować same. Nie udostępniaj go innym.</p>
       <div class="code-box small-code" id="cal-url">{{ cal_url }}</div>
       <div class="row">
@@ -86,4 +86,9 @@
     {% endif %}
   </div>
 </div>
+<section class="card card-pad stack mt-4" id="sesje">
+  <h2>{{ icon("phone") }} Twoje zalogowane urządzenia</h2>
+  <p class="small muted">Nie znasz któregoś urządzenia? Wyloguj je i zmień hasło.</p>
+  {{ session_rows(sessions_of(user.id, session_hash), "/profil/sesje/SID/wyloguj") }}
+</section>
 {% endblock %}

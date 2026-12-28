@@ -3,7 +3,7 @@
 {% block title %}Pomoc{% endblock %}
 {% block card_class %}auth-wide{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Pomoc</h1><p class="sub">{{ APP_NAME }} {{ APP_VERSION }} – {{ APP_TAGLINE }}</p></div></div>
+<div class="page-head"><div><h1>Pomoc</h1><p class="sub">{{ APP_NAME }}{% if user %} {{ APP_VERSION }}{% endif %} – {{ APP_TAGLINE }}</p></div></div>
 <div class="help">
 <nav class="card card-pad help-toc no-print" aria-label="Spis treści">
   <strong>Spis treści</strong>
@@ -13,6 +13,7 @@
     <li><a href="#urlopy">Urlopy i nieobecności</a></li>
     <li><a href="#karta">Karta pracownika</a></li>
     <li><a href="#serwis">Historia serwisowa pojazdów i maszyn</a></li>
+    <li><a href="#usterki">Zgłaszanie usterek</a></li>
     <li><a href="#powiadom">Powiadamianie ręczne (SMS, e-mail)</a></li>
     <li><a href="#auto">Powiadomienia automatyczne</a></li>
     <li><a href="#telefon">Telefon i dostęp zdalny</a></li>
@@ -27,11 +28,12 @@
 <section class="card card-pad stack" id="start">
   <h2>{{ icon("home") }} Pierwsze kroki</h2>
   <ol class="small">
+    <li>Kreator pierwszego uruchomienia prosi o <strong>kod instalacyjny</strong>. Znajdziesz go w pliku <code>kod-instalacyjny.txt</code> w folderze danych (na serwerze Linux: <code>sudo cat /var/lib/niezapominajka/kod-instalacyjny.txt</code>) albo w oknie konsoli. Dzięki temu nikt inny w sieci nie założy konta właściciela przed Tobą.</li>
     <li>Przy pierwszym uruchomieniu kreator tworzy konto głównego właściciela i pokazuje <strong>kod odzyskiwania</strong>. Zapisz go lub wydrukuj – pozwala odzyskać dostęp bez hasła.</li>
     <li>W <strong>Panelu właściciela → Ustawienia</strong> wpisz nazwę firmy i ustal, ile dni wcześniej program ma przypominać.</li>
     <li>Dodaj pracowników, pojazdy i maszyny (albo wczytaj je z Excela – <a href="#import">Import</a>).</li>
     <li>Dodawaj terminy: badania lekarskie, szkolenia BHP, OC/AC, przeglądy, UDT, podatki, ZUS, licencje.</li>
-    <li>Utwórz konta dla osób, które mają korzystać z programu, i nadaj im uprawnienia w modułach.</li>
+    <li>Utwórz konta dla osób, które mają korzystać z programu, i nadaj im uprawnienia do rodzajów terminów. Nowe konto zaczyna bez dostępu.</li>
   </ol>
 </section>
 
@@ -78,6 +80,15 @@
   </ul>
 </section>
 
+<section class="card card-pad stack" id="usterki">
+  <h2>{{ icon("wrench") }} Zgłaszanie usterek</h2>
+  <ul class="small">
+    <li>Na karcie pojazdu lub maszyny jest przycisk <strong>„Zgłoś usterkę”</strong>: opis, zdjęcie zrobione telefonem, przebieg albo motogodziny. Kierowca lub operator, który nie ma dostępu do terminów, widzi uproszczoną kartę – bez polis, terminów i kosztów.</li>
+    <li>Zgłoszenie trafia do osoby od serwisu wskazanej w <strong>Panelu → Rodzaje spraw</strong>, a gdy jej nie ma – do właścicieli. Bez skonfigurowanych powiadomień widać je na Pulpicie i w <strong>Zgłoszeniach</strong>.</li>
+    <li>Statusy: nowe, przyjęte, załatwione, odrzucone (z powodem). Obie strony mogą dopisywać komentarze. Przy „Załatwione” program proponuje wpis do historii serwisowej.</li>
+  </ul>
+</section>
+
 <section class="card card-pad stack" id="powiadom">
   <h2>{{ icon("sms") }} Powiadamianie ręczne</h2>
   <p class="small">Przycisk {{ icon("sms") }} przy terminie otwiera okno z gotową treścią. „Otwórz SMS” uruchamia aplikację SMS w telefonie z numerem i tekstem – wysyłkę zatwierdzasz sam. „Kopiuj” kopiuje treść, np. do komunikatora. Na komputerze bez aplikacji SMS użyj e-maila lub przycisku „Kopiuj”.</p>
@@ -98,22 +109,36 @@
 <section class="card card-pad stack" id="telefon">
   <h2>{{ icon("phone") }} Telefon i dostęp zdalny</h2>
   <p class="small">W sieci firmowej otwórz na telefonie adres serwera{% if lan %} (<code>{{ lan }}</code>){% endif %} i wybierz „Dodaj do ekranu głównego” – program działa jak aplikacja.</p>
-  <p class="small">Dostęp spoza firmy konfiguruje właściciel w <strong>Panelu → Dostęp zdalny</strong>. Zalecany jest <strong>Tailscale</strong> (prywatna sieć, bez otwierania portów) albo <strong>Cloudflare Tunnel</strong>. Przy dostępie zdalnym włącz logowanie dwuetapowe. Nie przekierowuj portu 8000 na routerze bez HTTPS.</p>
+  <p class="small">Dostęp spoza firmy konfiguruje właściciel w <strong>Panelu → Dostęp zdalny</strong>. Zalecany jest <strong>Tailscale</strong> (prywatna sieć, bez otwierania portów) albo <strong>Cloudflare Tunnel</strong>. Dostęp zdalny da się włączyć dopiero, gdy wszyscy właściciele mają logowanie dwuetapowe. Program odpowiada tylko pod znanymi adresami; inną nazwę dopiszesz w Panelu → Ustawienia → Bezpieczeństwo. Nie przekierowuj portu 8000 na routerze bez HTTPS.</p>
+</section>
+
+<section class="card card-pad stack" id="https">
+  <h2>{{ icon("lock") }} HTTPS w sieci lokalnej</h2>
+  <ol class="small">
+    <li>Właściciel naciska w <strong>Panelu → HTTPS</strong> „Włącz HTTPS w sieci lokalnej” (hasło i kod 2FA). Program sam tworzy lokalny urząd certyfikacji i certyfikat – nic nie trzeba przygotowywać ani instalować na komputerze z programem. Na serwerze Linux bez ekranu: <code>sudo niezapominajka-https wlacz</code>, a stan i odcisk: <code>sudo niezapominajka-https status</code>.</li>
+    <li>Na każdym telefonie i komputerze otwórz <code>http://adres-serwera:8000/https</code> (albo zeskanuj kod QR z panelu), porównaj odcisk SHA-256 z ekranem komputera z programem i zainstaluj certyfikat urzędu według instrukcji na tej stronie (Android, Windows). Potem używaj adresu <code>https://adres-serwera:8443</code> i dodaj go ponownie do ekranu głównego. Adres kalendarza też trzeba skopiować od nowa.</li>
+    <li>Gdy wszystkie urządzenia działają przez HTTPS, właściciel włącza „Wymagaj HTTPS”. Zwykłe HTTP z sieci pokazuje wtedy tylko instrukcję i certyfikat. Na komputerze z programem <code>http://localhost:8000</code> działa dalej (Tailscale, Cloudflare, naprawa); na serwerze bez ekranu – przez tunel <code>ssh -L 8001:localhost:8000 UZYTKOWNIK@ADRES</code> i adres <code>http://localhost:8001</code>.</li>
+    <li>Urząd może potwierdzać wyłącznie adresy prywatne, nazwy lokalne i nazwy tego serwera – nie podszyje się pod inne strony. Certyfikat serwera program odnawia sam (przed końcem ważności i po zmianie adresu komputera). Zalecany stały adres IP serwera (rezerwacja DHCP w routerze).</li>
+    <li>Gdy HTTPS nie działa (np. uszkodzony plik), program <strong>nie</strong> wraca po cichu do HTTP – właściciel widzi przyczynę na komputerze z programem i przycisk „Napraw HTTPS”, albo używa <code>--napraw-https</code> / <code>sudo niezapominajka-https napraw</code>.</li>
+  </ol>
 </section>
 
 <section class="card card-pad stack" id="konta">
   <h2>{{ icon("key") }} Konta i bezpieczeństwo</h2>
   <ul class="small">
     <li><strong>Właściciel</strong> widzi i zmienia wszystko, ma panel i dziennik zdarzeń. Właścicieli może być kilku; głównego nie można usunąć.</li>
-    <li><strong>Użytkownik</strong> ma uprawnienia w każdym module: podgląd, dodawanie, edycja, usuwanie, powiadamianie. Konto powiązane z pracownikiem widzi jego terminy w „Moje terminy”.</li>
+    <li><strong>Pracownik</strong> (użytkownik) ma dostęp do każdego rodzaju terminu osobno: <strong>Brak</strong>, <strong>Podgląd</strong> albo <strong>Edycja</strong>. „Brak” ukrywa rodzaj wszędzie – na listach, w licznikach, wyszukiwaniu, kalendarzu, eksporcie, plikach i przypomnieniach. Osobno nadaje się koszty serwisów, notatki poufne, urlopy, zwolnienia i limity innych osób oraz eksport i wydruki. Konto powiązane z pracownikiem zawsze widzi własne terminy i urlopy w „Moje terminy”.</li>
+    <li>Wskazanie osoby jako <strong>odpowiedzialnej</strong> za termin lub rodzaj nie daje jej dostępu. Panel → Rodzaje spraw pokazuje ostrzeżenie i przycisk „Nadaj podgląd”. Zmiana nazwy rodzaju niczego nie otwiera ani nie zabiera; nowy rodzaj zaczyna bez dostępu.</li>
+    <li>Zmiana uprawnień, pobranie lub przywrócenie kopii, reset logowania dwuetapowego i zmiana dostępu zdalnego wymagają ponownego podania hasła (i kodu).</li>
     <li>Zapomniane hasło: właściciel nadaje hasło tymczasowe. Główny właściciel może użyć kodu odzyskiwania.</li>
-    <li>Po 5 błędnych próbach logowania z jednego adresu program każe czekać coraz dłużej (1, 2, 4… sekund, najwyżej 15 minut). Konta nie są blokowane, więc nikt nie zablokuje innej osoby, wpisując złe hasła.</li>
-    <li>Wylogowanie działa od razu na serwerze. W <strong>Moim profilu</strong> możesz wylogować się na wszystkich urządzeniach, a właściciel może to zrobić dla dowolnego konta w panelu. Zmiana hasła wylogowuje pozostałe urządzenia. Sesja wygasa po 12 godzinach.</li>
+    <li>Po 5 błędnych próbach logowania z jednego adresu program każe czekać coraz dłużej (1, 2, 4… sekund, najwyżej 15 minut). Seria błędów dla jednego konta też spowalnia próby (najwyżej 5 minut). Konta nie są blokowane, więc nikt nie zablokuje innej osoby na stałe.</li>
+    <li><strong>Alerty bezpieczeństwa</strong> (Panel → Bezpieczeństwo) informują właścicieli o logowaniu z nowego urządzenia, serii błędnych haseł, zmianie uprawnień i pobraniu kopii.</li>
+    <li>Wylogowanie działa od razu na serwerze. W <strong>Moim profilu</strong> możesz wylogować się na wszystkich urządzeniach, a właściciel może to zrobić dla dowolnego konta w panelu. Zmiana hasła wylogowuje pozostałe urządzenia. Lista zalogowanych urządzeń pozwala wylogować jedno z nich. Sesja wygasa po 12 godzinach, a właściciela program wylogowuje po 30 minutach bezczynności.</li>
     <li>Login, e-mail, hasło i logowanie dwuetapowe <strong>głównego właściciela</strong> zmienia tylko on sam. Gdy zapomni hasła, korzysta z kodu odzyskiwania – przechowuj go bezpiecznie.</li>
     <li>Załączniki: program sprawdza zawartość pliku, a nie tylko rozszerzenie. Plik, którego treść nie pasuje do rozszerzenia (np. strona HTML udająca zdjęcie), zostanie odrzucony. W przeglądarce otwierają się tylko zdjęcia i PDF, reszta jest pobierana.</li>
-    <li>W sieci lokalnej program działa przez zwykłe HTTP – hasła nie są szyfrowane w drodze. Spoza firmy łącz się tylko przez HTTPS (Tailscale, Cloudflare lub własny certyfikat).</li>
+    <li>Bez HTTPS program w sieci lokalnej działa przez zwykłe HTTP – hasła nie są szyfrowane w drodze. Właściciel włącza szyfrowanie w <strong>Panelu → HTTPS</strong> (niżej). Spoza firmy łącz się tylko przez HTTPS (Tailscale, Cloudflare).</li>
     <li><strong>Wersja przenośna</strong> trzyma dane w folderze <code>dane</code> obok programu. Chronią je tylko uprawnienia tego folderu, dlatego umieść program w miejscu dostępnym wyłącznie dla Ciebie. Na wspólnym komputerze lepszy jest instalator.</li>
-    <li><strong>Logowanie dwuetapowe</strong> włącza właściciel w Ustawieniach. Wtedy jest obowiązkowe dla właścicieli, a użytkownicy mogą je włączyć w profilu. Zgubiony telefon: inny właściciel wyłącza je w karcie konta, a główny właściciel używa kodu odzyskiwania.</li>
+    <li><strong>Logowanie dwuetapowe</strong> włącza właściciel w Ustawieniach: zeskanuj kod QR (albo przepisz klucz bez spacji – w kluczu nie ma cyfr 0, 1, 8 i 9) i wpisz kod z aplikacji. W programie włączy się dopiero po poprawnym kodzie; wcześniej można nacisnąć „Anuluj”. Potem jest obowiązkowe dla właścicieli, a użytkownicy mogą je włączyć w profilu. Zgubiony telefon: inny właściciel wyłącza je w karcie konta, a główny właściciel używa kodu odzyskiwania.</li>
   </ul>
 </section>
 
@@ -130,7 +155,9 @@
 
 <section class="card card-pad stack" id="kopie">
   <h2>{{ icon("archive") }} Kopie zapasowe i dane</h2>
-  <p class="small">Program robi kopię bazy raz na dobę (14 ostatnich) i przed importem. Kopię ręczną utworzysz i pobierzesz w <strong>Panelu → Kopie zapasowe</strong>. Kopia zawiera także hasła do poczty i bramki SMS – przechowuj ją bezpiecznie. Folder danych sprawdzisz na stronie <a href="/o-programie">O programie</a>.</p>
+  <p class="small">Program robi kopię bazy raz na dobę (14 ostatnich), przed importem i przed aktualizacją, a każdą od razu sprawdza. W <strong>Panelu → Kopie zapasowe</strong> ustaw <strong>hasło kopii</strong> – kopie będą zaszyfrowane (pliki <code>.nzk</code>). Hasła nie da się odzyskać, zapisz je poza komputerem. Możesz też wskazać drugi folder (np. dysk USB) i liczbę dni, po której pojawi się alert o braku kopii.</p>
+  <p class="small">Kopie bez hasła (<code>.zip</code>, w tym kopie „przed-…” robione przy aktualizacji) zawierają jawne hasła do poczty i bramki SMS – zaszyfruj je albo usuń. Przywracanie: przycisk „Przywróć” przy kopii. Program pokaże podgląd, zrobi kopię obecnego stanu i wróci do niej przy błędzie.</p>
+  <p class="small">Hasła powiadomień i klucze logowania dwuetapowego są w bazie zaszyfrowane kluczem z folderu <code>…-klucz</code> obok folderu danych. Przenosząc program, kopiuj oba foldery albo przywróć kopię zaszyfrowaną. Włącz też szyfrowanie dysku (BitLocker w Windows, LUKS w Linuksie). Folder danych sprawdzisz na stronie <a href="/o-programie">O programie</a>.</p>
 </section>
 
 <section class="card card-pad stack" id="problemy">
@@ -140,6 +167,8 @@
     <li><strong>„Otwórz SMS” nie wstawia treści</strong> – niektóre telefony ignorują treść w linku; użyj przycisku „Kopiuj” i wklej tekst.</li>
     <li><strong>Gmail odrzuca hasło</strong> – potrzebne jest hasło aplikacji, nie zwykłe hasło do konta.</li>
     <li><strong>Kod logowania nie pasuje</strong> – włącz automatyczny czas w telefonie i na serwerze.</li>
+    <li><strong>Program nie startuje i pisze o kluczu</strong> – brakuje folderu <code>…-klucz</code>. Odzyskaj klucz z kopii: <code>--odzyskaj-klucz KOPIA.nzk</code> (szczegóły w README).</li>
+    <li><strong>„Nieznany adres serwera”</strong> – otwórz program pod adresem IP serwera albo dopisz nazwę w Panelu → Ustawienia → Bezpieczeństwo.</li>
     <li><strong>Windows ostrzega o nieznanym wydawcy</strong> – program nie jest podpisany; wybierz „Więcej informacji → Uruchom mimo to”.</li>
   </ul>
 </section>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, panel_tabs, errors_box with context %}
+{% from "macros.html" import icon, panel_tabs, errors_box, reauth with context %}
 {% block title %}Dostęp zdalny{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Dostęp zdalny</h1><p class="sub">Korzystanie z programu spoza sieci firmowej – telefonem w terenie albo z domu.</p></div></div>
@@ -8,7 +8,11 @@
 <div class="notice notice-warn">{{ icon("alert") }}<span class="grow">Przy dostępie spoza firmy włącz logowanie dwuetapowe.</span><a class="btn btn-sm" href="/panel/ustawienia#bezpieczenstwo">Ustawienia</a></div>
 {% endif %}
 {% if output %}
-<div class="flash flash-{{ 'ok' if output.ok else 'error' }}" style="margin-bottom:var(--space-4)">{{ icon("info") }}<pre class="cmd-out">{{ output.text }}</pre></div>
+<div class="flash flash-{{ 'ok' if output.ok else 'error' }}" style="margin-bottom:var(--space-4)">{{ icon("info") }}<div class="grow stack" style="min-width:0">
+  <span>{{ output.text }}</span>
+  {% if output.cmd %}<pre class="cmd-out" id="ts-cmd">{{ output.cmd }}</pre><div><button class="btn btn-sm" type="button" data-copy="ts-cmd">{{ icon("copy") }}Kopiuj polecenie</button></div>{% endif %}
+  {% if output.details %}<details><summary class="small">Szczegóły</summary><pre class="cmd-out">{{ output.details }}</pre></details>{% endif %}
+</div></div>
 {% endif %}
 <div class="grid grid-3" style="margin-bottom:var(--space-5)">
   <div class="card card-pad"><p class="muted small">Sieć firmowa</p><p><code>{{ lan }}</code></p></div>
@@ -29,15 +33,9 @@
     <div class="field full"><label for="public_url">Adres publiczny programu</label><input type="url" name="public_url" id="public_url" value="{{ settings.public_url }}" placeholder="https://serwer.twoja-siec.ts.net">
       <span class="hint">Używany w linkach w e-mailach i w adresie kalendarza. Pusty = adres w sieci firmowej.</span></div>
   </div>
-  <details>
-    <summary class="small">HTTPS bezpośrednio w programie (zaawansowane – tylko przy własnym certyfikacie)</summary>
-    <div class="form-grid mt-2">
-      <div class="field"><label for="https_cert">Plik certyfikatu (.pem / .crt)</label><input type="text" name="https_cert" id="https_cert" value="{{ settings.https_cert }}"></div>
-      <div class="field"><label for="https_key">Plik klucza (.key)</label><input type="text" name="https_key" id="https_key" value="{{ settings.https_key }}"></div>
-    </div>
-    <p class="xs muted">Pliki musi móc odczytać konto, na którym działa program. Na serwerze Linux jest to użytkownik <code>niezapominajka</code>, który nie ma dostępu do <code>/home</code> – skopiuj pliki np. do <code>/etc/niezapominajka</code>. Program sprawdzi je przy zapisie.</p>
-    <p class="xs muted">Program uruchomi się wtedy pod adresem https://. Przy Tailscale i Cloudflare nie jest to potrzebne – szyfrowanie zapewnia tunel.</p>
-  </details>
+  <p class="xs muted">{{ icon("lock") }} HTTPS w sieci firmowej (bez Tailscale i Cloudflare) włączysz w <a href="/panel/https">Panel → HTTPS</a>. Tailscale i Cloudflare łączą się z programem przez <code>http://127.0.0.1:{{ port }}</code> – ten adres działa zawsze, także przy wymaganym HTTPS.</p>
+  <p class="small">{{ icon("lock") }} Dostęp spoza firmy wymaga logowania dwuetapowego włączonego w programie i skonfigurowanego u każdego właściciela.</p>
+  {{ reauth() }}
   <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("check") }}Zapisz</button></div>
 </form>
 
@@ -53,7 +51,7 @@
     </ol>
     {% if st.tailscale %}
     <div class="row">
-      <form method="post" action="/panel/dostep-zdalny/tailscale"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="on"><button class="btn btn-primary btn-sm" type="submit">{{ icon("globe") }}Udostępnij przez Tailscale</button></form>
+      <form method="post" action="/panel/dostep-zdalny/tailscale"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="on">{{ reauth(True) }}<button class="btn btn-primary btn-sm" type="submit">{{ icon("globe") }}Udostępnij przez Tailscale</button></form>
       <form method="post" action="/panel/dostep-zdalny/tailscale"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="off"><button class="btn btn-sm" type="submit">{{ icon("x") }}Wyłącz udostępnianie</button></form>
     </div>
     {% if st.ts_serve %}<pre class="cmd-out xs">{{ st.ts_serve }}</pre>{% endif %}

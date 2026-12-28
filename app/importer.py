@@ -409,18 +409,16 @@ def apply(plan, user_id):
         for t in plan["terms"]:
             m = t["module"]
             oid = find(m, t["object"])
+            cat = conn.execute("SELECT id FROM categories WHERE module=? AND name=?", (m, t["category"])).fetchone()
+            cat_id = cat["id"] if cat else None
             resp = find("employees", t["responsible"])
             if resp is None:
-                if m == "employees":
-                    resp = oid
-                elif m in ("vehicles", "machines") and oid:
-                    row = conn.execute(f"SELECT responsible_employee_id FROM {m} WHERE id=?", (oid,)).fetchone()
-                    resp = row["responsible_employee_id"] if row else None
+                resp = svc.default_responsible(m, oid, cat_id, conn)
             conn.execute(
-                """INSERT INTO terms(module,object_id,category,title,due_date,status,interval_value,interval_unit,
+                """INSERT INTO terms(module,object_id,category,category_id,title,due_date,status,interval_value,interval_unit,
                    remind_days,responsible_employee_id,counterparty,amount,document_number,notes,created_by,created_at,updated_at)
-                   VALUES(?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?,?,?)""",
-                (m, oid, t["category"], t["title"], t["due_date"], t["interval_value"], t["interval_unit"],
+                   VALUES(?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?,?,?)""",
+                (m, oid, t["category"], cat_id, t["title"], t["due_date"], t["interval_value"], t["interval_unit"],
                  t["remind_days"], resp, t["counterparty"], t["amount"], t["document_number"], t["notes"],
                  user_id, now, now))
             counts["terms"] += 1

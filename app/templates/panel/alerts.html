@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, panel_tabs with context %}
+{% block title %}Alerty bezpieczeństwa{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Alerty bezpieczeństwa</h1><p class="sub">Nowe urządzenia, serie błędnych haseł, zmiany uprawnień, kopie zapasowe i dostęp zdalny. Gdy skonfigurowano e-mail, alerty trafiają też do właścicieli pocztą.</p></div>
+  <div class="page-actions"><form method="post" action="/panel/bezpieczenstwo/przeczytane"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon("check") }}Oznacz wszystkie jako przeczytane</button></form></div></div>
+{{ panel_tabs("alerts") }}
+<div class="card table-wrap"><table class="table resp">
+  <thead><tr><th>Kiedy</th><th>Rodzaj</th><th>Opis</th></tr></thead>
+  <tbody>{% for a in rows %}<tr {% if not a.seen %}style="font-weight:600"{% endif %}><td data-l="Kiedy">{{ a.ts|dt }}</td><td data-l="Rodzaj">{{ kinds.get(a.kind, a.kind) }}</td><td data-l="Opis">{{ a.text }}</td></tr>
+  {% else %}<tr><td colspan="3" class="muted">Brak alertów.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

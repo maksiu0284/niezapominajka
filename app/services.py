@@ -3,10 +3,10 @@ import calendar
 import csv
 import io
 import os
+import re
 import secrets
 import shutil
 import sqlite3
-import ssl
 import zipfile
 from contextlib import closing
 from datetime import date, datetime, timedelta
@@ -32,6 +32,27 @@ def parse_date(value):
 def fmt_date(value):
     d = parse_date(value)
     return d.strftime("%d.%m.%Y") if d else "—"
+
+
+def fmt_datetime(value):
+    """„2026-12-28 16:16:05” → „28.12.2026 16:16” – ten sam zapis daty co w reszcie programu."""
+    v = str(value or "")
+    d = parse_date(v[:10])
+    if not d:
+        return "—"
+    t = v[11:16]
+    return d.strftime("%d.%m.%Y") + (f" {t}" if len(t) == 5 and t[2] == ":" else "")
+
+
+_ISO_DATA = re.compile(r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?")
+
+
+def fmt_value(value):
+    """Wartość w dzienniku (przed/po): data lub data z godziną po polsku, reszta bez zmian."""
+    if isinstance(value, str) and _ISO_DATA.fullmatch(value.strip()):
+        v = value.strip()
+        return fmt_datetime(v.replace("T", " ")) if len(v) > 10 else fmt_date(v)
+    return value
 
 
 def add_interval(d: date, value: int, unit: str) -> date:
@@ -175,40 +196,16 @@ def own_employee_filter(user):
     return None, []
 
 
-def visible_terms_sql(user, perms):
-    """Zwraca (warunek, parametry) dla terminów widocznych dla użytkownika."""
-    mods = [m for m in config.MODULES if perms[m]["view"]]
-    parts, params = [], []
-    if mods:
-        parts.append("module IN (%s)" % ",".join("?" * len(mods)))
-        params += mods
-    own, own_p = own_employee_filter(user)
-    if own:
-        parts.append(own)
-        params += own_p
-    if not parts:
-        return "0", []
-    return "(" + " OR ".join(parts) + ")", params
-
-
-def can_see_term(user, perms, term):
-    if perms[term["module"]]["view"]:
-        return True
-    eid = user.get("employee_id")
-    if eid and (
-        (term["module"] == "employees" and term["object_id"] == eid)
-        or term.get("responsible_employee_id") == eid
-    ):
-        return True
-    return False
-
-
-def default_responsible(module, object_id):
+def default_responsible(module, object_id, category_id=None, conn=None):
+    """Osoba odpowiedzialna dla nowego terminu (od 1.2.0): ustawiona przy rodzaju sprawy (Panel → Rodzaje spraw).
+    W module Pracownicy, gdy rodzaj jej nie ma – sam pracownik. Opiekun pojazdu/maszyny nie jest już wpisywany."""
+    if category_id:
+        sql, params = "SELECT responsible_employee_id FROM categories WHERE id=?", (category_id,)
+        row = conn.execute(sql, params).fetchone() if conn else db.one(sql, params)
+        if row and row["responsible_employee_id"]:
+            return row["responsible_employee_id"]
     if module == "employees":
         return object_id
-    if module in ("vehicles", "machines") and object_id:
-        obj = get_object(module, object_id)
-        return obj.get("responsible_employee_id") if obj else None
     return None
 
 
@@ -330,62 +327,20 @@ def to_xlsx_sheets(sheets):
 
 # ---------- KOPIE ZAPASOWE ----------
 
-def _strip_sessions(conn):
-    """Kopia nie zawiera sesji: usuwa je razem ze śladami w wolnych stronach pliku."""
-    conn.execute("PRAGMA journal_mode = DELETE")
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone():
-        conn.execute("DELETE FROM sessions")
-        conn.commit()
-        conn.execute("VACUUM")
-
-
 def create_backup(label="auto"):
-    """Tworzy plik ZIP z bazą (spójna kopia SQLite) i załącznikami."""
-    config.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    zip_path = config.BACKUP_DIR / f"kopia-{stamp}-{label}.zip"
-    tmp = config.BACKUP_DIR / f".tmp-{stamp}-{secrets.token_hex(4)}"
-    tmp_db, tmp_zip = tmp.with_name(tmp.name + ".db"), tmp.with_name(tmp.name + ".zip")
-    try:
-        with closing(sqlite3.connect(config.DB_PATH)) as src, closing(sqlite3.connect(tmp_db)) as dst:
-            src.backup(dst)
-            _strip_sessions(dst)
-        with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(tmp_db, config.DB_NAME)
-            for f in config.UPLOAD_DIR.glob("*"):
-                if f.is_file():
-                    z.write(f, f"zalaczniki/{f.name}")
-        os.replace(tmp_zip, zip_path)
-    finally:
-        for f in config.BACKUP_DIR.glob(tmp.name + "*"):
-            try:
-                f.unlink()
-            except OSError:
-                pass
-    prune_backups()
-    return zip_path
-
-
-def prune_backups():
-    autos = sorted(config.BACKUP_DIR.glob("kopia-*-auto.zip"))
-    for f in autos[:-config.BACKUP_KEEP]:
-        f.unlink(missing_ok=True)
+    """Kopia zapasowa – od 1.2.0 w module kopie (zaszyfrowana hasłem, gdy hasło kopii jest ustawione)."""
+    from . import kopie
+    return kopie.create(label)
 
 
 def list_backups():
-    files = sorted(config.BACKUP_DIR.glob("kopia-*.zip"), reverse=True)
-    return [
-        {"name": f.name, "size": f.stat().st_size,
-         "time": datetime.fromtimestamp(f.stat().st_mtime).strftime("%d.%m.%Y %H:%M")}
-        for f in files
-    ]
+    from . import kopie
+    return kopie.list_backups()
 
 
 def last_auto_backup_age_hours():
-    autos = sorted(config.BACKUP_DIR.glob("kopia-*-auto.zip"))
-    if not autos:
-        return None
-    return (datetime.now().timestamp() - autos[-1].stat().st_mtime) / 3600
+    from . import kopie
+    return kopie.last_auto_age_hours()
 
 
 def human_size(n):
@@ -417,35 +372,39 @@ def lan_address():
 
 # ---------- AKTUALIZACJE ----------
 
-# Jak działa uruchomiony serwer. Ustawia launcher przy starcie; adresy w programie mają zgadzać się z serwerem,
-# a nie z ustawieniami zmienionymi później.
-RUN = {"scheme": "http", "problem": ""}
-
-
 def tls_files(settings):
-    """(certyfikat, klucz, problem). Bez działającej pary plików program startuje po HTTP."""
+    """Zgodność wstecz: (certyfikat, klucz, problem) dla ręcznie podanych plików. Od 1.2.0 HTTPS uruchamia
+    moduł https_lan na osobnym porcie i nigdy nie przełącza sieci po cichu na HTTP."""
+    from . import https_lan
     cert, key = settings.get("https_cert") or "", settings.get("https_key") or ""
     if not cert or not key:
         return None, None, ""
-    for path in (cert, key):
-        try:
-            with open(path, "rb"):
-                pass
-        except FileNotFoundError:
-            return None, None, f"Nie znaleziono pliku: {path}"
-        except OSError:
-            return None, None, f"Program nie może odczytać pliku: {path} (sprawdź uprawnienia i położenie)"
-    try:
-        # Klucz z hasłem dałby pytanie w konsoli i zatrzymał start – puste hasło zmienia je w błąd.
-        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key, password=lambda: "")
-    except (OSError, ValueError):
-        return None, None, "Certyfikat i klucz nie pasują do siebie, są uszkodzone albo klucz jest zabezpieczony hasłem."
-    return cert, key, ""
+    problem = https_lan.check_manual(cert, key)
+    return (None, None, problem) if problem else (cert, key, "")
+
+
+def https_active():
+    from . import https_lan
+    return https_lan.STAN["aktywny"]
+
+
+def https_problem():
+    from . import https_lan
+    return https_lan.STAN["problem"]
 
 
 def lan_url():
-    """Adres programu w sieci firmowej, zgodny z tym, jak działa serwer."""
-    return f"{RUN['scheme']}://{lan_address()}:{config.PORT}"
+    """Adres programu dla telefonu i innych komputerów, zgodny z tym, jak działa serwer:
+    https://IP:8443, gdy działa HTTPS, inaczej http://IP:8000."""
+    from . import https_lan
+    if https_lan.STAN["aktywny"]:
+        return f"https://{lan_address()}:{https_lan.STAN['port']}"
+    return f"http://{lan_address()}:{config.PORT}"
+
+
+def lan_help_url():
+    """Strona z instrukcją certyfikatu (przez HTTP – telefon nie ma jeszcze certyfikatu urzędu)."""
+    return f"http://{lan_address()}:{config.PORT}/https"
 
 
 def _version_tuple(v):

@@ -13,15 +13,30 @@
     <p class="sub">Dziś {{ today|d }} · przypominam {{ settings.remind_days }} dni przed terminem, pilne: {{ settings.urgent_days }} dni</p>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/eksport/terminy.xlsx?widok={{ view }}{% if module %}&modul={{ module }}{% endif %}{% if q %}&q={{ q|urlencode }}{% endif %}{% if mine %}&moje=1{% endif %}">{{ icon("download") }}Excel</a>
+    {% if acc.can_export() %}<a class="btn" href="/eksport/terminy.xlsx?widok={{ view }}{% if module %}&modul={{ module }}{% endif %}{% if q %}&q={{ q|urlencode }}{% endif %}{% if mine %}&moje=1{% endif %}">{{ icon("download") }}Excel</a>
     <a class="btn" title="Plik .ics do kalendarza w telefonie lub Outlooku" href="/eksport/kalendarz.ics?widok={{ view }}{% if module %}&modul={{ module }}{% endif %}{% if q %}&q={{ q|urlencode }}{% endif %}{% if mine %}&moje=1{% endif %}">{{ icon("calendar") }}Kalendarz</a>
     <a class="btn" href="/eksport/terminy.csv?widok={{ view }}{% if module %}&modul={{ module }}{% endif %}{% if q %}&q={{ q|urlencode }}{% endif %}{% if mine %}&moje=1{% endif %}">{{ icon("download") }}CSV</a>
-    <button class="btn" type="button" data-action="print">{{ icon("printer") }}Drukuj</button>
+    <button class="btn" type="button" data-action="print">{{ icon("printer") }}Drukuj</button>{% endif %}
   </div>
 </div>
 
 {% if no_code %}
 <div class="notice">{{ icon("alert") }}<span class="grow">Twoje konto właściciela nie ma kodu odzyskiwania. Wygeneruj go w profilu.</span><a class="btn btn-sm" href="/profil">Przejdź do profilu</a></div>
+{% endif %}
+
+{% if alerts %}
+<div class="notice notice-warn">{{ icon("shield") }}<span class="grow">Nowe alerty bezpieczeństwa: {{ alerts|length }}. Ostatni: {{ alerts[0].text }}</span><a class="btn btn-sm" href="/panel/bezpieczenstwo">Zobacz</a></div>
+{% endif %}
+{% if remote_no_2fa %}
+<div class="notice notice-warn">{{ icon("lock") }}<span class="grow">Dostęp zdalny jest włączony bez pełnego logowania dwuetapowego. {{ remote_no_2fa }}</span><a class="btn btn-sm" href="/panel/ustawienia#bezpieczenstwo">Ustawienia</a></div>
+{% endif %}
+{% if defects_new %}
+<div class="notice">{{ icon("wrench") }}<span class="grow">Nowe zgłoszenia usterek: {{ defects_new }}.</span><a class="btn btn-sm" href="/zgloszenia?status=new">Zobacz</a></div>
+{% endif %}
+{% if my_cards %}
+<div class="card card-pad mb-2"><p class="small">{{ icon("truck") }} Twoje pojazdy i maszyny:
+  {% for m, o in my_cards %}<a href="/m/{{ m }}/{{ o.id }}">{{ o.registration or o.name or o.inventory_number or ("#" ~ o.id) }}</a>{{ ", " if not loop.last }}{% endfor %}
+  · <a href="/zgloszenia">zgłoś usterkę</a></p></div>
 {% endif %}
 
 <div class="stats">

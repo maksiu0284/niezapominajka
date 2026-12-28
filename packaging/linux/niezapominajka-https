@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Niezapominajka – HTTPS w sieci lokalnej na serwerze bez ekranu (od 1.2.0).
+# Użycie: sudo niezapominajka-https status|wlacz|napraw|wylacz [opcje]
+#   status   adres HTTPS, nazwy w certyfikacie, ważność, odcisk SHA-256 urzędu (do porównania na telefonie)
+#   wlacz    tworzy urząd i certyfikat (bez instalowania czegokolwiek w systemie serwera); NIE włącza „Wymagaj HTTPS”
+#            opcja: --port-https 8443
+#   napraw   nowy certyfikat serwera z obecnego urzędu (gdy urząd uszkodzony – nowy urząd)
+#   wylacz   wyłącza HTTPS; sieć wraca do zwykłego HTTP
+# Polecenie działa jako konto „niezapominajka”, na folderach usługi, i po zmianie samo uruchamia usługę ponownie.
+set -euo pipefail
+UNIT=/etc/systemd/system/niezapominajka.service
+DEST=/opt/niezapominajka
+cmd="${1:-status}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  status|wlacz|napraw|wylacz) ;;
+  -h|--help|pomoc) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) echo "Nieznane polecenie: $cmd. Użyj: sudo niezapominajka-https status|wlacz|napraw|wylacz"; exit 1 ;;
+esac
+if [ "$(id -u)" -ne 0 ]; then echo "Uruchom przez sudo: sudo niezapominajka-https $cmd"; exit 1; fi
+[ -x "$DEST/python/bin/python3" ] || { echo "Nie znaleziono programu w $DEST. Zainstaluj go: sudo ./install.sh"; exit 1; }
+# Te same ustawienia co usługa (port, adres nasłuchu, foldery danych i klucza).
+val() { sed -n "s/^Environment=\"\{0,1\}$1=\([^\"]*\)\"\{0,1\}$/\1/p" "$UNIT" 2>/dev/null | tail -n 1; }
+DANE="$(val NIEZAPOMINAJKA_DANE)"; DANE="${DANE:-/var/lib/niezapominajka}"
+KLUCZ="$(val NIEZAPOMINAJKA_KLUCZ)"; KLUCZ="${KLUCZ:-/var/lib/niezapominajka-klucz}"
+PORT="$(val NIEZAPOMINAJKA_PORT)"; PORT="${PORT:-8000}"
+HOST="$(val NIEZAPOMINAJKA_HOST)"; HOST="${HOST:-0.0.0.0}"
+run() {
+  (cd "$DEST" && umask 0077 && runuser -u niezapominajka -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONIOENCODING=utf-8 \
+    PYTHONDONTWRITEBYTECODE=1 NIEZAPOMINAJKA_DANE="$DANE" NIEZAPOMINAJKA_KLUCZ="$KLUCZ" NIEZAPOMINAJKA_PORT="$PORT" \
+    NIEZAPOMINAJKA_HOST="$HOST" NIEZAPOMINAJKA_POLECENIE=niezapominajka-https TERM="${TERM:-dumb}" COLUMNS="$(tput cols 2>/dev/null || echo 80)" \
+    "$DEST/python/bin/python3" -s "$DEST/app/run.py" --https "$@")
+}
+if [ "$cmd" = status ]; then
+  run status "$@"
+  exit $?
+fi
+rc=0
+run "$cmd" "$@" || rc=$?
+if [ $rc -ne 0 ]; then echo "Nic nie zostało uruchomione ponownie (kod $rc)."; exit $rc; fi
+if systemctl is-enabled --quiet niezapominajka 2>/dev/null || systemctl is-active --quiet niezapominajka 2>/dev/null; then
+  echo "Uruchamiam usługę ponownie…"
+  systemctl restart niezapominajka
+  sleep 3
+  echo
+  run status --bez-qr || true
+fi

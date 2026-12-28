@@ -99,15 +99,22 @@
   $$("[data-copy]").forEach(btn => btn.addEventListener("click", async () => {
     const el = document.getElementById(btn.dataset.copy);
     if (!el) return;
-    const text = el.textContent.trim();
-    try { await navigator.clipboard.writeText(text); }
-    catch (e) {
+    let text = el.textContent.trim();
+    if (el.hasAttribute("data-nospace")) text = text.replace(/\s+/g, "");
+    if (!(await copyText(text))) {
       const r = document.createRange(); r.selectNodeContents(el);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand("copy");
     }
     const span = btn.lastChild, old = span.textContent;
     span.textContent = "Skopiowano";
     setTimeout(() => (span.textContent = old), 1600);
+  }));
+
+  // Klucz 2FA: ręczne zaznaczenie i kopiowanie też daje klucz bez spacji i podziału wierszy.
+  $$("[data-nospace]").forEach(el => el.addEventListener("copy", ev => {
+    const sel = String(getSelection()).replace(/\s+/g, "");
+    if (!sel || !ev.clipboardData) return;
+    ev.clipboardData.setData("text/plain", sel); ev.preventDefault();
   }));
 
   /* ---------- Formularz terminu ---------- */
@@ -129,14 +136,16 @@
     }
   });
 
-  const objSel = $("[data-object-select]"), respSel = $("#responsible_employee_id");
-  if (objSel && respSel) {
-    let auto = respSel.value === "" || respSel.value === (objSel.selectedOptions[0] || {}).dataset?.resp;
+  // Osoba odpowiedzialna: z rodzaju sprawy (Panel → Rodzaje spraw), w module Pracownicy – sam pracownik.
+  const objSel = $("[data-object-select]"), catSel2 = $("[data-category-select]"), respSel = $("#responsible_employee_id");
+  if (respSel && (objSel || catSel2)) {
+    const pick = () => ((catSel2 && (catSel2.selectedOptions[0] || {}).dataset?.resp) ||
+                        (objSel && (objSel.selectedOptions[0] || {}).dataset?.resp) || "");
+    let auto = respSel.value === "" || respSel.value === pick();
     respSel.addEventListener("change", () => { auto = false; });
-    objSel.addEventListener("change", () => {
-      const r = (objSel.selectedOptions[0] || {}).dataset?.resp || "";
-      if (auto || respSel.value === "") { respSel.value = r; auto = true; }
-    });
+    [objSel, catSel2].forEach(s => s && s.addEventListener("change", () => {
+      if (auto || respSel.value === "") { respSel.value = pick(); auto = true; }
+    }));
   }
 
   /* ---------- Oznaczanie wykonania ---------- */
@@ -167,6 +176,26 @@
   }
 
   /* ---------- Listy, które od razu zapisują / filtrują, i sekcje pokazywane po zaznaczeniu ---------- */
+  // Panel konta: kopiowanie uprawnień z innego konta i przyciski „wszystko / nic” dla rodzajów terminów.
+  $$("[data-copy-perms]").forEach(sel => sel.addEventListener("change", () => {
+    if (sel.value) location.href = sel.dataset.copyPerms + "?wzor=" + encodeURIComponent(sel.value) + "#perm-box";
+  }));
+  $$("[data-cat-all]").forEach(btn => btn.addEventListener("click", () => {
+    const box = btn.closest("[data-cat-box]");
+    $$(`input[type=radio][value="${btn.dataset.catAll}"]`, box).forEach(r => { r.checked = true; });
+  }));
+  // Kreator: kod instalacyjny podany przez program w adresie (#kod=…) – wpisujemy go i usuwamy z adresu.
+  const codeInput = $("[data-install-code]");
+  if (codeInput) {
+    const m = location.hash.match(/kod=([A-Z0-9-]{14,})/i);
+    if (m) { codeInput.value = m[1].toUpperCase(); history.replaceState(null, "", location.pathname + location.search); }
+    (codeInput.value ? $("#company_name") : codeInput)?.focus();
+  }
+    // Formularz wysyłany raz (np. „Załatwione” w zgłoszeniu usterki) – drugi klik nic nie robi.
+  $$("form[data-once]").forEach(f => f.addEventListener("submit", e => {
+    if (f.dataset.sent) { e.preventDefault(); return; }
+    f.dataset.sent = "1"; $$("button[type=submit]", f).forEach(b => { b.disabled = true; });
+  }));
   $$("select[data-autosubmit]").forEach(sel => sel.addEventListener("change", () => sel.form.submit()));
   $$("[data-toggle-box]").forEach(cb => {
     const on = document.getElementById(cb.dataset.toggleBox);
