@@ -1,0 +1,121 @@
+# Niezapominajka na telefon: testy logiki (zgodność z wersją na komputer), testy wyglądu, budowa APK,
+# kontrola APK, testy na emulatorach Androida (najstarszy i najnowszy obsługiwany) i na symulatorze iPhone'a.
+# Nie publikuje żadnego wydania.
+name: Mobilna – testy
+on:
+  push:
+    branches: [mobilna]
+    paths: ['mobilna/**', '.github/workflows/mobilna.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  FLUTTER_VERSION: '3.50.4'
+jobs:
+  logika:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: mobilna/app } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable }
+      - name: Wektory z kodu wersji na komputer (ta sama gałąź repozytorium)
+        working-directory: .
+        run: |
+          python3 -m pip install --quiet -r requirements.txt
+          python3 mobilna/narzedzia/wektory_z_komputera.py mobilna/app/test/dane/wektory.json
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test --reporter expanded
+      - name: Nieaktualne biblioteki (informacyjnie)
+        run: flutter pub outdated || true
+
+  android:
+    needs: logika
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 36]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: '21' }
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable }
+      - name: KVM dla emulatora
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Android SDK 37
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null
+      - name: Budowa APK (wersja próbna, klucz testowy CI)
+        working-directory: mobilna/app
+        env: { NZK_PROBA: '1' }
+        run: flutter build apk --release
+      - name: Kontrola APK – uprawnienia, kopia systemowa, podpis
+        working-directory: mobilna/app
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          AAPT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)aapt2
+          $AAPT dump permissions $APK | tee uprawnienia.txt
+          if grep -E "android.permission.(INTERNET|ACCESS_NETWORK_STATE|READ_EXTERNAL_STORAGE|READ_MEDIA|CAMERA|READ_CONTACTS)" uprawnienia.txt; then
+            echo "::error::APK ma niedozwolone uprawnienie"; exit 1; fi
+          $AAPT dump xmltree --file AndroidManifest.xml $APK > manifest.txt
+          grep -q 'allowBackup(0x01010280)=false' manifest.txt
+          grep -q 'dataExtractionRules' manifest.txt
+          ! grep -q 'debuggable(0x0101000f)=true' manifest.txt
+          echo "APK bez INTERNET, bez kopii systemowej, nie do debugowania."
+      - name: Testy na emulatorze (API ${{ matrix.api }})
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: mobilna/app
+          script: bash ../narzedzia/emulator.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: raport-android-${{ matrix.api }}
+          path: |
+            mobilna/app/uprawnienia.txt
+            mobilna/app/raport-emulatora.txt
+
+  iphone:
+    needs: logika
+    runs-on: macos-26
+    defaults: { run: { working-directory: mobilna/app } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable }
+      - run: flutter pub get
+      - name: Budowa dla symulatora (bez podpisu)
+        run: flutter build ios --simulator --debug --no-codesign
+      - name: Uruchomienie symulatora iPhone
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')][-1])")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Test na symulatorze
+        run: flutter test integration_test --dart-define=NZK_TEST=true -d "$UDID" --reporter expanded 2>&1 | tee raport-symulatora.txt
+      - name: Brak połączeń sieciowych w kodzie aplikacji
+        run: |
+          APP=$(find build/ios/iphonesimulator -name "Runner.app" -maxdepth 2 | head -1)
+          nm -u "$APP/Runner.debug.dylib" "$APP/Runner" 2>/dev/null | grep -E "NSURLSession|CFNetwork|nw_connection" | tee siec.txt || true
+          echo "Symbole sieciowe w Runner (powinno być pusto): $(wc -l < siec.txt)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: raport-iphone
+          path: |
+            mobilna/app/raport-symulatora.txt
+            mobilna/app/siec.txt
