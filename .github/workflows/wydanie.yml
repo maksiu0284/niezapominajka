@@ -128,7 +128,9 @@ jobs:
       # Wyjątek zatwierdzony przez właściciela 2026-12-28: Pillow GHSA-rr9w-vmjp-9cg9 (ImageMath, bez poprawionej wersji;
       # Pillow tylko do ikony w zasobniku). Usunąć po wydaniu poprawki.
       - run: python -m pip_audit --strict -r wymagania/windows.txt --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
-      - run: python -m pip install --require-hashes -r wymagania/windows.txt
+      # --force-reinstall: biblioteki zainstalowane do testów (np. bcrypt, cryptography w wariancie abi3t, wymagającym
+      # python3t.dll) zostają zastąpione paczkami z wymagania/windows.txt, które PyInstaller umie dołączyć.
+      - run: python -m pip install --require-hashes --force-reinstall -r wymagania/windows.txt
       - name: Program i wersja przenośna
         shell: pwsh
         env:
