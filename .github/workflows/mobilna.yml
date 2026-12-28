@@ -24,7 +24,8 @@ jobs:
         working-directory: .
         run: |
           python3 -m pip install --quiet -r requirements.txt
-          python3 mobilna/narzedzia/wektory_z_komputera.py mobilna/app/test/dane/wektory.json
+          python3 mobilna/narzedzia/wektory_z_komputera.py "$GITHUB_WORKSPACE/mobilna/app/test/dane/wektory.json"
+          git diff --stat -- mobilna/app/test/dane/wektory.json
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test --reporter expanded
