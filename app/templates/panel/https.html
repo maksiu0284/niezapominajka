@@ -66,8 +66,8 @@
     <div class="stack">
       <p class="small">Na telefonie zeskanuj kod albo otwórz <code>{{ help_url }}</code> – strona poprowadzi przez instalację (Android i Windows).</p>
       <div class="row"><a class="btn btn-sm" href="/https/ca.crt">{{ icon("download") }}Pobierz certyfikat urzędu</a><a class="btn btn-sm" href="/https" target="_blank" rel="noopener">{{ icon("info") }}Instrukcja</a></div>
-      <p class="xs muted">Urząd ważny do {{ info.ca.until.strftime("%Y-%m-%d") }} ({{ info.ca.days }} dni). Przypomnienie przyjdzie 90, 30 i 7 dni przed końcem.</p>
-      {% if info.server %}<p class="xs muted">Certyfikat serwera ważny do {{ info.server.until.strftime("%Y-%m-%d") }}; program odnawia go sam 30 dni przed końcem i po zmianie adresu komputera. Obejmuje: {{ info.server.names|join(", ") }}.</p>{% endif %}
+      <p class="xs muted">Urząd ważny do {{ info.ca.until.strftime("%d.%m.%Y") }} ({{ info.ca.days }} dni). Przypomnienie przyjdzie 90, 30 i 7 dni przed końcem.</p>
+      {% if info.server %}<p class="xs muted">Certyfikat serwera ważny do {{ info.server.until.strftime("%d.%m.%Y") }}; program odnawia go sam 30 dni przed końcem i po zmianie adresu komputera. Obejmuje: {{ info.server.names|join(", ") }}.</p>{% endif %}
       {% if info.outside %}<p class="xs">{{ icon("alert") }} Poza ograniczeniami urzędu (nie trafią do certyfikatu): {{ info.outside|join(", ") }}. Potrzebny byłby nowy urząd.</p>{% endif %}
     </div>
     {% if qr %}<div class="qr" aria-label="Kod QR z adresem instrukcji">{{ qr|safe }}</div>{% endif %}
@@ -77,7 +77,7 @@
 <section class="card card-pad stack">
   <h2>Własny certyfikat</h2>
   {% if info.manual and info.manual.problem %}<p class="small">{{ icon("alert") }} {{ info.manual.problem }}</p>
-  {% elif info.manual %}<p class="small">Ważny do {{ info.manual.until.strftime("%Y-%m-%d") }} ({{ info.manual.days }} dni). Przypomnienie przyjdzie 90, 30 i 7 dni przed końcem. Nazwy: {{ info.manual.names|join(", ") }}.</p>{% endif %}
+  {% elif info.manual %}<p class="small">Ważny do {{ info.manual.until.strftime("%d.%m.%Y") }} ({{ info.manual.days }} dni). Przypomnienie przyjdzie 90, 30 i 7 dni przed końcem. Nazwy: {{ info.manual.names|join(", ") }}.</p>{% endif %}
 </section>
 {% endif %}
 

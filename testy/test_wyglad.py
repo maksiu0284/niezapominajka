@@ -109,6 +109,45 @@ def test_rodzaje_spraw_lista_modulow_pelna(f):
     assert "<form" not in sel and "<section" not in sel
 
 
+# Krótkie napisy bez spacji (numer dnia, kod, liczba) nie mogą dzielić się na dwa wiersze.
+ROZBITE_JS = """() => {
+  const out = [];
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    const t = n.textContent.trim();
+    if (!t || t.length > 6 || /\\s/.test(t) || !n.parentElement || !n.parentElement.offsetParent) continue;
+    const r = document.createRange(), i = n.textContent.indexOf(t);
+    r.setStart(n, i); r.setEnd(n, i + t.length);
+    const tops = new Set([...r.getClientRects()].filter(x => x.width > 0).map(x => Math.round(x.top)));
+    if (tops.size > 1) { const e = n.parentElement; out.push(t + " w " + e.tagName.toLowerCase() + (e.className ? "." + String(e.className).split(" ")[0] : "") + " (" + Math.round(e.getBoundingClientRect().width) + " px)"); }
+  }
+  return out;
+}"""
+
+
+# Przycisk, link czy pole schowane częściowo za krawędzią rodzica z overflow: hidden/clip
+# (strona się wtedy nie przewija, więc pomiar szerokości strony tego nie widzi).
+PRZYCIETE_JS = """() => {
+  const out = [];
+  for (const el of document.querySelectorAll('.content a, .content button, .content input, .content select, .content textarea, .content .btn')) {
+    if (!el.offsetParent) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) continue;
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const ox = getComputedStyle(a).overflowX;
+      if (ox === 'auto' || ox === 'scroll') break;
+      if (ox !== 'hidden' && ox !== 'clip') continue;
+      const p = a.getBoundingClientRect();
+      if (r.right > p.right + 1 || r.left < p.left - 1) {
+        out.push((el.textContent || el.name || el.tagName).trim().slice(0, 30) + ' o ' + Math.round(Math.max(r.right - p.right, p.left - r.left)) + ' px');
+        break;
+      }
+    }
+  }
+  return out;
+}"""
+
+
 def _zaloguj(page, base, login, pw):
     page.goto(base + "/logowanie")
     page.fill("input[name=username]", login)
@@ -125,6 +164,8 @@ def _sprawdz(page, opis, problemy, zrzut=None):
         problemy.append(f"{opis}: strona szersza od ekranu ({res['sw']} > {res['cw']})")
     problemy += [f"{opis}: poza ekranem {b}" for b in res["bad"][:3]]
     problemy += [f"{opis}: dolny pasek zasłania {c}" for c in res["covered"]]
+    problemy += [f"{opis}: przycięte przez ramkę {t}" for t in page.evaluate(PRZYCIETE_JS)[:3]]
+    problemy += [f"{opis}: krótki napis rozbity na wiersze: {t}" for t in page.evaluate(ROZBITE_JS)[:3]]
     if zrzut:
         Path(ZRZUTY).mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(Path(ZRZUTY) / f"{zrzut}-{w}.png"), full_page=True)

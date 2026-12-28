@@ -699,3 +699,17 @@ body { overflow-wrap: break-word; }
 @media (max-width: 700px) { .toolbar .check { white-space: normal; } }
 .help { grid-template-columns: minmax(0, 1fr); } .help > * { min-width: 0; } .stack > * { min-width: 0; }
 .mtag, .pill, .status { max-width: 100%; min-width: 0; } .mtag, .pill { overflow-wrap: anywhere; } .t-meta .mtag { white-space: normal; }
+/* 1.2.0: numer dnia w wyborze dni urlopu nie dzieli się na dwie linie na wąskim telefonie. */
+.picker-days button { padding: 0; min-width: 0; overflow-wrap: normal; word-break: normal; white-space: nowrap; }
+/* Krótkie słowa (etykiety, przyciski, skróty dni, kod) przenoszą się w całości do nowego wiersza;
+   dzielone są tylko ciągi dłuższe niż cały wiersz. */
+.btn > span, .btn, .mtag, .pill, .status { overflow-wrap: break-word; }
+.help code, .card code { word-break: normal; overflow-wrap: anywhere; }
+.picker-week span { overflow-wrap: normal; word-break: normal; white-space: nowrap; min-width: 0; }
+/* Przyciski karty terminu przenoszą się do kolejnego wiersza zamiast chować się za krawędzią karty. */
+.term .side { flex-wrap: wrap; min-width: 0; } .term .acts { flex-wrap: wrap; }
+/* Wybór poziomu (Brak / Podgląd / Edycja) nie dzieli słów; przy dużym tekście przechodzi do kolejnego wiersza. */
+.perm-levels .check.inline { white-space: nowrap; overflow-wrap: normal; }
+/* Dane na kartach: kolumny rosną razem z wielkością tekstu. */
+.facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); }
+.kv { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); }

@@ -3,6 +3,7 @@ import calendar
 import csv
 import io
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -41,6 +42,17 @@ def fmt_datetime(value):
         return "—"
     t = v[11:16]
     return d.strftime("%d.%m.%Y") + (f" {t}" if len(t) == 5 and t[2] == ":" else "")
+
+
+_ISO_DATA = re.compile(r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?")
+
+
+def fmt_value(value):
+    """Wartość w dzienniku (przed/po): data lub data z godziną po polsku, reszta bez zmian."""
+    if isinstance(value, str) and _ISO_DATA.fullmatch(value.strip()):
+        v = value.strip()
+        return fmt_datetime(v.replace("T", " ")) if len(v) > 10 else fmt_date(v)
+    return value
 
 
 def add_interval(d: date, value: int, unit: str) -> date:

@@ -71,14 +71,14 @@ Bezpieczeństwo, uprawnienia do rodzajów terminów, zgłaszanie usterek i HTTPS
 - Logowanie dwuetapowe: kod QR skaluje się w całości (wcześniej był przycinany z prawej i od dołu – **ten błąd był też w 1.1.2**), ma 320 px, na telefonie szerokość ekranu, z marginesem 4 modułów. Dotyczy też kodu QR w Panel → HTTPS.
 - Klucz do wpisania ręcznie w grupach po 4 znaki (odstępy tylko w wyglądzie), krój odróżniający litery od cyfr, podpowiedź o literach O, I i L. „Kopiuj klucz” i ręczne zaznaczenie dają klucz bez spacji, także przez zwykłe HTTP.
 - Włączenie 2FA w Ustawieniach działa dopiero po wpisaniu poprawnego kodu; do tego czasu jest „Anuluj”. Działającego 2FA i wymogu przy dostępie zdalnym nie da się w ten sposób ominąć.
-- Daty z godziną wszędzie jako `28.12.2026 16:16` (Alerty, dziennik, zgłoszenia, urządzenia, konta, przywracanie kopii).
+- Daty z godziną wszędzie jako `28.12.2026 16:16` (Alerty, dziennik razem ze szczegółami zmian, zgłoszenia, urządzenia, konta, przywracanie kopii); daty ważności certyfikatów w Panel → HTTPS jako `25.12.2036`.
 - Tailscale: komunikaty po polsku z tym, co zrobić, i gotowym poleceniem (np. `sudo tailscale set --operator=…`); oryginał pod „Szczegóły”. Dziennik zapisuje „udało się” / „nie udało się” z przyczyną zamiast kodu.
 - Dziennik po przywróceniu kopii zapisuje adres IP.
 - Potwierdzanie hasłem: napis mówi także o kodzie 2FA, gdy jest wymagany, pola mają jednakową szerokość, a przy kilku formularzach na stronie widać, czego dotyczy potwierdzenie.
 - Po odebraniu podglądu modułu jego rodzaje i dane wrażliwe zapisują się jako „Brak” (wcześniej zostawały w zapisie i dzienniku, choć nic nie otwierały).
 - Pulpit: badanie pracownika, który jest też osobą odpowiedzialną, pokazuje go raz.
-- Długie nazwy, numery i uwagi (także bez spacji) łamią się w karcie; przyciski i etykiety zawijają się na telefonie i przy powiększonym tekście. Szerokie tabele przewijają się we własnej ramce.
-- Nowe stałe testy: budowa każdej strony, pełne listy wyboru, wysyłanie każdego formularza panelu w przeglądarce, wyjście poza ekran przy 320–1920 px, odczyt kodu QR dekoderem i zawartość schowka.
+- Długie nazwy, numery i uwagi (także bez spacji) łamią się w karcie; przyciski i etykiety zawijają się na telefonie i przy powiększonym tekście (krótkie słowa i numery dni w kalendarzu urlopu nie dzielą się, przyciski kart terminów nie chowają się za krawędzią). Szerokie tabele przewijają się we własnej ramce.
+- Nowe stałe testy: budowa każdej strony, pełne listy wyboru, wysyłanie każdego formularza panelu w przeglądarce, wyjście poza ekran przy 320–1920 px, elementy przycięte przez ramkę, krótkie słowa rozbite na dwa wiersze, odczyt kodu QR dekoderem i zawartość schowka.
 
 ### Instalacja i budowa
 

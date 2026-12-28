@@ -228,6 +228,7 @@ ASSET_V = hashlib.sha256(f"niezapominajka-statyczne:{config.APP_VERSION}".encode
 templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 templates.env.filters["d"] = svc.fmt_date
 templates.env.filters["dt"] = svc.fmt_datetime
+templates.env.filters["wartosc"] = svc.fmt_value
 templates.env.filters["size"] = svc.human_size
 templates.env.globals.update(
     MODULES=config.MODULES, ACTIONS=config.ACTIONS, UNITS=config.INTERVAL_UNITS,

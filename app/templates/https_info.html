@@ -40,7 +40,7 @@
     <div class="code-box" style="word-break:break-all">{{ info.ca.fingerprint }}</div>
     <p class="small"><strong>Porównaj go z ekranem komputera z programem</strong> (Panel → HTTPS). Na serwerze bez ekranu właściciel odczyta go poleceniem <code>sudo niezapominajka-https status</code> albo w panelu otwartym przez tunel <code>ssh -L 8001:localhost:8000 UZYTKOWNIK@ADRES</code> i adres <code>http://localhost:8001/panel/https</code>. Ta strona przyszła przez nieszyfrowane HTTP i mogła zostać podmieniona – jeśli odcisk się różni, nie instaluj certyfikatu.</p>
     <p><a class="btn" href="/https/ca.crt">Pobierz certyfikat urzędu (niezapominajka-urzad.crt)</a></p>
-    <p class="xs muted">Plik zawiera wyłącznie publiczny certyfikat. Urząd może potwierdzać tylko adresy w sieci lokalnej i nazwy tego serwera – nie podszyje się pod banki ani inne strony. Ważny do {{ info.ca.until.strftime("%Y-%m-%d") }}.</p>
+    <p class="xs muted">Plik zawiera wyłącznie publiczny certyfikat. Urząd może potwierdzać tylko adresy w sieci lokalnej i nazwy tego serwera – nie podszyje się pod banki ani inne strony. Ważny do {{ info.ca.until.strftime("%d.%m.%Y") }}.</p>
 
     <h2 class="mt-4">2. Android</h2>
     <ol class="small">

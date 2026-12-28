@@ -134,6 +134,25 @@ def test_daty_tailscale_dziennik(tmp_path):
         assert "28.12.2026 16:16" in html and "2026-12-28 16:16" not in html
 
 
+def test_daty_w_dzienniku_i_https(tmp_path):
+    """Szczegóły przed/po w dzienniku i daty ważności certyfikatów – zapis 28.12.2026 jak w reszcie programu."""
+    from pathlib import Path
+    from app import services
+    assert services.fmt_value("2026-12-28 17:11:06") == "28.12.2026 17:11"
+    assert services.fmt_value("2027-01-15") == "15.01.2027"
+    assert services.fmt_value("TST 11111") == "TST 11111" and services.fmt_value(5) == 5
+    szablony = Path(__file__).resolve().parents[1] / "app" / "templates"
+    assert not [p.name for p in szablony.rglob("*.html") if "%Y-%m-%d" in p.read_text(encoding="utf-8")]
+    with Serwer(baza("1.1.2", tmp_path / "dane")) as s:
+        c = Klient(s, "szef")
+        c.post("/m/employees/nowy", {"first_name": "Daria", "last_name": "Datowa", "phone": "111111118",
+                                     "notify_channel": "none"})
+        html = c.get("/panel/dziennik").text
+        widoczny = re.sub(r"<[^>]+>", " ", re.sub(r"<(input|select|script)[^>]*>.*?(</select>|</script>)?", " ", html, flags=re.S))
+        assert "Daria" in widoczny
+        assert not re.search(r"\d{4}-\d{2}-\d{2}", widoczny), re.findall(r".{40}\d{4}-\d{2}-\d{2}.{10}", widoczny)[:3]
+
+
 def test_potwierdzenie_kopii_mowi_o_kodzie(tmp_path):
     with Serwer(baza("1.1.2", tmp_path / "dane")) as s:
         c = Klient(s, "szef")
