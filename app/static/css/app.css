@@ -317,7 +317,7 @@ p { margin: 0; }
 .field label, .label { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .field .hint { font-size: var(--text-xs); color: var(--muted); }
 .req { color: var(--overdue); }
-input[type=text], input[type=url], input[type=password], input[type=email], input[type=tel], input[type=number], input[type=date],
+input:not([type]), input[type=text], input[type=url], input[type=password], input[type=email], input[type=tel], input[type=number], input[type=date],
 input[type=search], select, textarea {
   width: 100%; min-height: 44px; padding: .55rem .8rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--input); color: var(--ink); font: 400 var(--text-base)/1.4 var(--font); transition: border-color .15s, box-shadow .15s;
@@ -336,7 +336,7 @@ input[type=file]::file-selector-button { font: 550 var(--text-sm) var(--font); p
 .form-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; padding-top: var(--space-2); }
 .form-actions .spacer { flex: 1; }
 @media (max-width: 600px) { .form-actions .btn { flex: 1; } .form-actions .spacer { display: none; } }
-fieldset { border: 0; padding: 0; margin: 0; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .fieldset-title { font-weight: 650; margin-bottom: var(--space-3); display: flex; align-items: center; gap: var(--space-2); }
 .recur-box { background: var(--surface-2); border: 1px dashed var(--border); border-radius: var(--radius); padding: var(--space-4); }
 

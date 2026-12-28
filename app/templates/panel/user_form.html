@@ -48,7 +48,7 @@
         <option value="">— brak —</option>
         {% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if u.employee_id == e.id }}>{{ e.last_name }} {{ e.first_name }}</option>{% endfor %}
       </select>
-      <span class="hint">Użytkownik zawsze widzi własne terminy i te, za które odpowiada.</span></div>
+      <span class="hint">Użytkownik zawsze widzi własne terminy. Bycie osobą odpowiedzialną nie daje dostępu.</span></div>
     <div class="field"><label for="notify_channel">Codzienne zestawienie</label>
       <select name="notify_channel" id="notify_channel">{% for k, v in USER_CHANNELS.items() %}<option value="{{ k }}" {{ 'selected' if (u.notify_channel or 'none') == k }}>{{ v }}</option>{% endfor %}</select>
       <span class="hint">Automatyczna lista pilnych spraw z modułów, które użytkownik widzi.</span></div>

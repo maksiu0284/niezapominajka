@@ -131,6 +131,15 @@ def _meter(raw):
     return None, "Licznik musi być liczbą całkowitą, bez jednostki."
 
 
+@app.get("/m/{module}/{oid}/usterka")
+def defect_form_redirect(request: Request, module: str, oid: int):
+    """Adres formularza otwarty wprost (np. po odświeżeniu) – wróć do karty z formularzem zgłoszenia."""
+    ctx(request)  # tylko po zalogowaniu; dostęp do karty sprawdza sama karta
+    if module not in ("vehicles", "machines"):
+        raise HTTPException(404)
+    return go(f"/m/{module}/{oid}")
+
+
 @app.post("/m/{module}/{oid}/usterka")
 async def defect_create(request: Request, module: str, oid: int):
     c = ctx(request)
