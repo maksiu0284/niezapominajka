@@ -5,6 +5,7 @@ HTTPS w sieci lokalnej, odinstalowanie (program i reguły zapory usunięte, dane
 Użycie: python packaging/windows/proba_windows.py NOWY-instalator.exe STARY-1.1.2-instalator.exe
 Uruchamiać tylko na jednorazowej maszynie testowej – zmienia %ProgramData%\\Niezapominajka.
 """
+import hashlib
 import http.cookiejar
 import os
 import re
@@ -105,8 +106,9 @@ instaluj(NOWY)
 port = wolny_port()
 p = uruchom(port)
 try:
+    znacznik = hashlib.sha256(f"niezapominajka-statyczne:{WERSJA}".encode()).hexdigest()[:10]  # ASSET_V
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/sw.js", timeout=5) as r:
-        if WERSJA not in r.read().decode("utf-8"):
+        if znacznik not in r.read().decode("utf-8"):
             raise SystemExit("Zainstalowana wersja nie jest " + WERSJA)
     zaloguj(f"http://127.0.0.1:{port}")
 finally:

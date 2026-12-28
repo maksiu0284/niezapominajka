@@ -1,5 +1,6 @@
 """Próba gotowej paczki: pierwszy start, ponowny start i aktualizacja bazy 1.0.2 (dane fikcyjne).
 Użycie: python packaging/proba_pakietu.py <program> [stałe argumenty...]"""
+import hashlib
 import os
 import re
 import signal
@@ -16,6 +17,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 WERSJA = re.search(r'^APP_VERSION = "(.+)"$', (ROOT / "app/config.py").read_text(encoding="utf-8"), re.M)[1]
+ZNACZNIK = hashlib.sha256(f"niezapominajka-statyczne:{WERSJA}".encode()).hexdigest()[:10]  # jak ASSET_V w app/main.py
 CMD = [str(Path(sys.argv[1]).resolve()), *sys.argv[2:]]
 WIN = os.name == "nt"
 
@@ -57,7 +59,8 @@ def start(dane, adres, tekst):
         if tekst not in html:
             raise SystemExit(f"{adres}: brak tekstu „{tekst}”")
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/sw.js", timeout=5) as r:
-            if WERSJA not in r.read().decode("utf-8"):
+            # Od 1.2.0 numer wersji nie jest widoczny przed zalogowaniem – w sw.js jest tylko jej skrót.
+            if WERSJA not in (sw := r.read().decode("utf-8")) and ZNACZNIK not in sw:
                 raise SystemExit("Paczka zawiera inną wersję niż " + WERSJA)
     finally:
         stop(p)
