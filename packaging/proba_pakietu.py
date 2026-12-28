@@ -44,6 +44,16 @@ def stop(p):
     time.sleep(1)
 
 
+def diagnoza(dane):
+    """Koniec dziennika programu i lista plików – żeby nieudana próba na maszynie GitHub dała się zrozumieć."""
+    out = []
+    for f in (dane / "niezapominajka.log",):
+        if f.exists():
+            out.append(f"\n--- {f.name} ---\n" + f.read_text(encoding="utf-8", errors="replace")[-6000:])
+    out.append("\n--- pliki danych ---\n" + "\n".join(str(x.relative_to(dane.parent)) for x in sorted(dane.parent.rglob("*"))[:60]))
+    return "".join(out)
+
+
 def start(dane, adres, tekst):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -53,7 +63,7 @@ def start(dane, adres, tekst):
     try:
         for _ in range(180):
             if p.poll() is not None:
-                raise SystemExit(f"Program zakończył pracę: {p.returncode}")
+                raise SystemExit(f"Program zakończył pracę: {p.returncode}" + diagnoza(dane))
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{adres}", timeout=3) as r:
                     html = r.read().decode("utf-8")
@@ -63,7 +73,7 @@ def start(dane, adres, tekst):
             except OSError:
                 time.sleep(.5)
         else:
-            raise SystemExit("Program nie odpowiada")
+            raise SystemExit("Program nie odpowiada" + diagnoza(dane))
         if tekst not in html:
             raise SystemExit(f"{adres}: brak tekstu „{tekst}”")
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/sw.js", timeout=5) as r:
