@@ -99,15 +99,22 @@
   $$("[data-copy]").forEach(btn => btn.addEventListener("click", async () => {
     const el = document.getElementById(btn.dataset.copy);
     if (!el) return;
-    const text = el.textContent.trim();
-    try { await navigator.clipboard.writeText(text); }
-    catch (e) {
+    let text = el.textContent.trim();
+    if (el.hasAttribute("data-nospace")) text = text.replace(/\s+/g, "");
+    if (!(await copyText(text))) {
       const r = document.createRange(); r.selectNodeContents(el);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand("copy");
     }
     const span = btn.lastChild, old = span.textContent;
     span.textContent = "Skopiowano";
     setTimeout(() => (span.textContent = old), 1600);
+  }));
+
+  // Klucz 2FA: ręczne zaznaczenie i kopiowanie też daje klucz bez spacji i podziału wierszy.
+  $$("[data-nospace]").forEach(el => el.addEventListener("copy", ev => {
+    const sel = String(getSelection()).replace(/\s+/g, "");
+    if (!sel || !ev.clipboardData) return;
+    ev.clipboardData.setData("text/plain", sel); ev.preventDefault();
   }));
 
   /* ---------- Formularz terminu ---------- */

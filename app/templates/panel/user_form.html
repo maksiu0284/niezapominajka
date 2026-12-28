@@ -89,7 +89,7 @@
     </div>
 
     <div class="fieldset-title mt-4">{{ icon("tag") }}Dostęp do rodzajów terminów</div>
-    <p class="hint xs muted">Moduł musi mieć podgląd. „Brak” ukrywa rodzaj wszędzie – także gdy pracownik tego konta jest osobą odpowiedzialną. Nowy rodzaj sprawy i nowe konto zaczynają bez dostępu. Własne terminy (np. badania) są zawsze widoczne.</p>
+    <p class="hint xs muted">Moduł musi mieć podgląd: po odebraniu podglądu modułu program przy zapisie ustawia jego rodzaje i dane wrażliwe na „Brak”. „Brak” ukrywa rodzaj wszędzie – także gdy pracownik tego konta jest osobą odpowiedzialną. Nowy rodzaj sprawy i nowe konto zaczynają bez dostępu. Własne terminy (np. badania) są zawsze widoczne.</p>
     {% if responsible_cats %}<div class="notice">{{ icon("alert") }}<span class="grow">Pracownik tego konta jest osobą odpowiedzialną za rodzaje bez dostępu: {% for r in responsible_cats %}<strong>{{ r.name }}</strong>{{ ", " if not loop.last }}{% endfor %}. Nie zobaczy tych terminów ani przypomnień, dopóki nie nadasz podglądu.</span></div>{% endif %}
     {% for m, meta in MODULES.items() if cats_by_module[m] %}
     <div class="perm-cats m-{{ m }}" data-cat-box>

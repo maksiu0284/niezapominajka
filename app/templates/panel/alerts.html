@@ -7,6 +7,6 @@
 {{ panel_tabs("alerts") }}
 <div class="card table-wrap"><table class="table resp">
   <thead><tr><th>Kiedy</th><th>Rodzaj</th><th>Opis</th></tr></thead>
-  <tbody>{% for a in rows %}<tr {% if not a.seen %}style="font-weight:600"{% endif %}><td data-l="Kiedy">{{ a.ts[:16] }}</td><td data-l="Rodzaj">{{ kinds.get(a.kind, a.kind) }}</td><td data-l="Opis">{{ a.text }}</td></tr>
+  <tbody>{% for a in rows %}<tr {% if not a.seen %}style="font-weight:600"{% endif %}><td data-l="Kiedy">{{ a.ts|dt }}</td><td data-l="Rodzaj">{{ kinds.get(a.kind, a.kind) }}</td><td data-l="Opis">{{ a.text }}</td></tr>
   {% else %}<tr><td colspan="3" class="muted">Brak alertów.</td></tr>{% endfor %}</tbody></table></div>
 {% endblock %}

@@ -1,6 +1,7 @@
 """Niezapominajka – strony dodatkowe: pomoc, o programie, powiadomienia automatyczne, dostęp zdalny,
 logowanie dwuetapowe, kalendarz i import z Excela."""
 import json
+import os
 import re
 import secrets
 import shutil
@@ -64,18 +65,38 @@ def _totp_uri(c, secret):
     return totp.provisioning_uri(secret, c.user["username"], f"{config.APP_NAME} {c.settings.get('company_name') or ''}".strip())
 
 
+def _twofa_working():
+    """2FA „działa”, gdy jest włączone w programie i co najmniej jeden aktywny właściciel podał już poprawny kod."""
+    return bool(db.one("SELECT 1 FROM users WHERE role='owner' AND active=1 AND totp_enabled=1"))
+
+
+def _twofa_can_cancel(request, c):
+    """„Anuluj” tylko przed pierwszym włączeniem 2FA w programie: właściciel w trakcie włączania (albo program
+    z włączonym 2FA, którego żaden właściciel jeszcze nie skonfigurował), bez dostępu zdalnego."""
+    if not c.is_owner or c.user["totp_enabled"] or (c.settings.get("remote_mode") or "off") != "off":
+        return False
+    if c.settings.get("twofa_enabled") == "1":
+        return not _twofa_working()
+    return bool(request.session.get("twofa_pending"))
+
+
+def _setup(c, secret):
+    uri = _totp_uri(c, secret)
+    return {"secret": totp.pretty(secret), "groups": totp.groups(secret), "qr": totp.qr_svg(uri), "uri": uri}
+
+
 @app.get("/profil/2fa", response_class=HTMLResponse)
 def twofa_page(request: Request, wymagane: int = 0):
     c = ctx(request)
     enabled_globally = c.settings.get("twofa_enabled") == "1"
+    pending = bool(request.session.get("twofa_pending")) and c.is_owner and not enabled_globally
     setup = None
-    if enabled_globally and not c.user["totp_enabled"]:
+    if (enabled_globally or pending) and not c.user["totp_enabled"]:
         secret = request.session.get("totp_setup") or totp.new_secret()
         request.session["totp_setup"] = secret
-        uri = _totp_uri(c, secret)
-        setup = {"secret": totp.pretty(secret), "qr": totp.qr_svg(uri), "uri": uri}
+        setup = _setup(c, secret)
     return render(request, "twofa.html", c, setup=setup, required=bool(wymagane) or c.is_owner,
-                  enabled_globally=enabled_globally, errors=[])
+                  enabled_globally=enabled_globally, can_cancel=_twofa_can_cancel(request, c), errors=[])
 
 
 @app.post("/profil/2fa/wlacz")
@@ -83,20 +104,48 @@ async def twofa_enable(request: Request):
     c = ctx(request)
     form = await form_data(request)
     secret = request.session.get("totp_setup")
-    if c.settings.get("twofa_enabled") != "1" or not secret:
+    pending = bool(request.session.get("twofa_pending")) and c.is_owner
+    if (c.settings.get("twofa_enabled") != "1" and not pending) or not secret:
         return go("/profil/2fa")
     counter = totp.verify(secret, form.get("code"))
     if counter is None:
-        uri = _totp_uri(c, secret)
-        return render(request, "twofa.html", c, setup={"secret": totp.pretty(secret), "qr": totp.qr_svg(uri), "uri": uri},
-                      required=c.is_owner, enabled_globally=True,
+        return render(request, "twofa.html", c, setup=_setup(c, secret), required=c.is_owner,
+                      enabled_globally=c.settings.get("twofa_enabled") == "1", can_cancel=_twofa_can_cancel(request, c),
                       errors=["Kod się nie zgadza. Wpisz aktualny 6-cyfrowy kod z aplikacji."])
     db.execute("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?",
                (sekrety.encrypt("totp_secret", secret), counter, c.user["id"]))
     request.session.pop("totp_setup", None)
+    request.session.pop("twofa_pending", None)
     c.audit("twofa", None, "konto", c.user["id"], "Włączono logowanie dwuetapowe na własnym koncie")
+    if c.settings.get("twofa_enabled") != "1":
+        # Dopiero poprawny kod właściciela włącza 2FA w całym programie.
+        db.set_setting("twofa_enabled", "1")
+        c.audit("twofa", None, "ustawienia", None, "Włączono logowanie dwuetapowe (obowiązkowe dla właścicieli)",
+                {"twofa_enabled": "0"}, {"twofa_enabled": "1"})
+        flash(request, "Logowanie dwuetapowe jest włączone w programie i na Twoim koncie. Pozostali właściciele "
+                       "skonfigurują je przy następnym wejściu.")
+        return go("/panel/ustawienia#bezpieczenstwo")
     flash(request, "Logowanie dwuetapowe jest włączone. Przy następnym logowaniu program poprosi o kod z telefonu.")
     return go("/profil")
+
+
+@app.post("/profil/2fa/anuluj")
+async def twofa_cancel(request: Request):
+    c = ctx(request)
+    await form_data(request)
+    if not _twofa_can_cancel(request, c):
+        flash(request, "Logowanie dwuetapowe już działa w programie – nie można z niego zrezygnować na tym ekranie.", "error")
+        return go("/profil/2fa")
+    request.session.pop("twofa_pending", None)
+    request.session.pop("totp_setup", None)
+    if c.settings.get("twofa_enabled") == "1":
+        db.set_setting("twofa_enabled", "0")
+        c.audit("twofa", None, "ustawienia", None, "Anulowano włączanie logowania dwuetapowego (żaden właściciel go nie skonfigurował)",
+                {"twofa_enabled": "1"}, {"twofa_enabled": "0"})
+    else:
+        c.audit("twofa", None, "ustawienia", None, "Anulowano włączanie logowania dwuetapowego")
+    flash(request, "Anulowano. Logowanie dwuetapowe nie zostało włączone.", "warn")
+    return go("/panel/ustawienia#bezpieczenstwo")
 
 
 @app.post("/profil/2fa/wylacz")
@@ -445,6 +494,71 @@ async def remote_save(request: Request):
     return go("/panel/dostep-zdalny")
 
 
+def _konto_programu():
+    """Nazwa konta systemowego, na którym działa program (do polecenia tailscale set --operator)."""
+    import getpass
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):  # brak wpisu w systemie
+        return "NAZWA-KONTA"
+
+
+def tailscale_explain(code, out, action="on"):
+    """Surowy wynik polecenia Tailscale → opis po polsku: co się stało, co zrobić, gotowe polecenie.
+    Zwraca słownik: ok, text (po polsku), reason (krótka przyczyna do dziennika), cmd, details (oryginał)."""
+    raw = (out or "").strip()
+    low = raw.lower()
+    win = os.name == "nt"
+    if code == 0:
+        text = ("Gotowe. Program jest udostępniony w Twojej sieci Tailscale." if action == "on"
+                else "Gotowe. Udostępnienie przez Tailscale jest wyłączone.")
+        if raw and "nie jest teraz udostępniana" in raw:
+            text = raw
+        return {"ok": True, "text": text, "reason": "", "cmd": "", "details": raw}
+    r = {"ok": False, "cmd": "", "details": raw}
+    if "access denied" in low or "serve config denied" in low or "permission denied" in low:
+        konto = _konto_programu()
+        if win:
+            r.update(reason="brak uprawnień do Tailscale",
+                     text="Tailscale odmówił zmiany ustawień: konto, na którym działa program, nie ma do tego uprawnień. "
+                          "Uruchom w Wierszu poleceń jako administrator poniższe polecenie, a potem naciśnij przycisk ponownie.",
+                     cmd="tailscale serve --bg http://127.0.0.1:" + str(config.PORT))
+        else:
+            r.update(reason="brak uprawnień do Tailscale (operator)",
+                     text=f"Tailscale odmówił zmiany ustawień: konto „{konto}”, na którym działa program, nie jest operatorem "
+                          "Tailscale. Wpisz raz w terminalu tego komputera poniższe polecenie, a potem naciśnij przycisk ponownie.",
+                     cmd=f"sudo tailscale set --operator={konto}")
+    elif "serve is not enabled" in low or "login.tailscale.com/f/serve" in low or "funnel is not enabled" in low:
+        link = re.search(r"https://login\.tailscale\.com/\S+", raw)
+        r.update(reason="udostępnianie wyłączone w ustawieniach sieci Tailscale",
+                 text="W Twojej sieci Tailscale nie włączono udostępniania (Serve). Otwórz poniższy adres, zaloguj się na konto "
+                      "Tailscale i zatwierdź, a potem naciśnij przycisk ponownie.",
+                 cmd=link.group(0) if link else "https://login.tailscale.com/admin/dns")
+    elif "https" in low and ("certificate" in low or "not enabled" in low or "cert" in low):
+        r.update(reason="certyfikaty HTTPS wyłączone w Tailscale",
+                 text="W Twojej sieci Tailscale nie są włączone certyfikaty HTTPS. W panelu Tailscale (DNS) włącz "
+                      "„HTTPS Certificates”, a potem naciśnij przycisk ponownie.",
+                 cmd="https://login.tailscale.com/admin/dns")
+    elif "logged out" in low or "needslogin" in low or "not logged in" in low or "log in" in low:
+        r.update(reason="Tailscale nie jest zalogowany",
+                 text="Tailscale na tym komputerze nie jest zalogowany do Twojej sieci. Zaloguj go poleceniem poniżej "
+                      "i naciśnij przycisk ponownie.",
+                 cmd="tailscale up" if win else "sudo tailscale up")
+    elif "tailscaled" in low or "failed to connect" in low or "connection refused" in low or "is it running" in low:
+        r.update(reason="usługa Tailscale nie działa",
+                 text="Usługa Tailscale na tym komputerze nie działa. Uruchom ją i naciśnij przycisk ponownie.",
+                 cmd="" if win else "sudo systemctl enable --now tailscaled")
+    elif code == -1 and ("timed out" in low or "timeout" in low):
+        r.update(reason="Tailscale nie odpowiedział na czas",
+                 text="Tailscale nie odpowiedział w ciągu 30 sekund. Sprawdź połączenie z internetem i spróbuj ponownie.")
+    elif "innego programu" in raw:
+        r.update(reason="adres Tailscale prowadzi do innego programu", text=raw, details="")
+    else:
+        r.update(reason="błąd Tailscale",
+                 text="Tailscale zgłosił błąd i niczego nie zmieniono. Szczegóły są niżej – przydadzą się przy szukaniu pomocy.")
+    return r
+
+
 def _ts_serves_us(ts):
     """Czy adres HTTPS (443) w Tailscale prowadzi do tego programu. None = brak udostępnienia na 443."""
     code, out = _run([ts, "serve", "status", "--json"])
@@ -487,7 +601,10 @@ async def remote_tailscale(request: Request):
         else:
             code, out = 1, ("Adres HTTPS w Tailscale prowadzi do innego programu albo do kilku naraz, więc nic nie zmieniono. "
                             "Sprawdź poleceniem: tailscale serve status")
-    c.audit("remote", None, "dostęp zdalny", None, f"Tailscale serve {'włączenie' if action == 'on' else 'wyłączenie'}: kod {code}")
+    info = tailscale_explain(code, out, action)
+    c.audit("remote", None, "dostęp zdalny", None,
+            f"Tailscale – {'włączenie' if action == 'on' else 'wyłączenie'} udostępnienia: "
+            + ("udało się" if info["ok"] else f"nie udało się ({info['reason']})"))
     st = _remote_status()
     if code == 0 and action == "on" and st.get("ts_name"):
         db.set_setting("remote_mode", "tailscale")
@@ -495,7 +612,7 @@ async def remote_tailscale(request: Request):
     c.settings = db.get_settings()
     return render(request, "panel/remote.html", c, modes=config.REMOTE_MODES, st=st, errors=[],
                   port=config.PORT, lan=svc.lan_url(),
-                  output={"ok": code == 0, "text": out.strip() or ("Gotowe." if code == 0 else "Brak odpowiedzi.")})
+                  output=info)
 
 
 # ======================================================================
@@ -527,7 +644,16 @@ async def security_save(request: Request):
             db.set_setting(key, val)
             c.audit("settings", None, "ustawienia", None, f"Zmieniono: {label}", {key: c.settings.get(key, "")}, {key: val})
     hosty.reset_cache()
+    if twofa == "1" and c.settings.get("twofa_enabled") != "1" and not c.user["totp_enabled"]:
+        # 2FA w programie włączy się dopiero po poprawnym kodzie z aplikacji właściciela (można anulować).
+        request.session["twofa_pending"] = True
+        if upd != c.settings.get("update_check"):
+            db.set_setting("update_check", upd)
+            c.audit("update_check", None, "ustawienia", None, "Włączono sprawdzanie aktualizacji" if upd == "1" else "Wyłączono sprawdzanie aktualizacji")
+        flash(request, "Zeskanuj kod i wpisz kod z aplikacji – dopiero wtedy logowanie dwuetapowe włączy się w programie.")
+        return go("/profil/2fa?wymagane=1")
     if twofa != c.settings.get("twofa_enabled"):
+        request.session.pop("twofa_pending", None)
         db.set_setting("twofa_enabled", twofa)
         c.audit("twofa", None, "ustawienia", None, "Włączono logowanie dwuetapowe (obowiązkowe dla właścicieli)" if twofa == "1"
                 else "Wyłączono logowanie dwuetapowe w całym programie")

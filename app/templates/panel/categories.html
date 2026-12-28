@@ -10,7 +10,16 @@
   <h2>Dodaj rodzaj sprawy</h2>
   <div class="form-grid">
     <div class="field"><label for="c_module">Moduł</label>
-      <select name="module" id="c_module" data-cycle-module><section class="section">
+      <select name="module" id="c_module" data-cycle-module>{% for k, m in SECTIONS.items() %}<option value="{{ k }}">{{ m.label }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="c_name">Nazwa</label><input type="text" name="name" id="c_name" required placeholder="np. Szkolenie z pierwszej pomocy"></div>
+    <div class="field full" data-cycle><span class="label">Domyślny cykl (opcjonalnie)</span>
+      <div class="inline"><span class="small" style="flex:none">co</span><input type="number" name="interval_value" min="1" max="120" aria-label="Co ile" placeholder="—">
+        <select name="interval_unit" aria-label="Jednostka">{% for k, v in UNITS.items() %}<option value="{{ k }}" {{ 'selected' if k == 'months' }}>{{ v }}</option>{% endfor %}</select></div></div>
+  </div>
+  <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("plus") }}Dodaj</button></div>
+</form>
+
+<section class="section">
   <div class="section-head"><h2>Zgłoszenia usterek – kto je dostaje</h2></div>
   <div class="card card-pad stack">
     <p class="small muted">Powiadomienie o nowym zgłoszeniu dostaje ta osoba (bez kosztów i danych polis). Gdy jej brak – właściciele. Zgłoszenia widać też na pulpicie.</p>
@@ -25,15 +34,6 @@
     {% endfor %}
   </div>
 </section>
-
-{% for k, m in SECTIONS.items() %}<option value="{{ k }}">{{ m.label }}</option>{% endfor %}</select></div>
-    <div class="field"><label for="c_name">Nazwa</label><input type="text" name="name" id="c_name" required placeholder="np. Szkolenie z pierwszej pomocy"></div>
-    <div class="field full" data-cycle><span class="label">Domyślny cykl (opcjonalnie)</span>
-      <div class="inline"><span class="small" style="flex:none">co</span><input type="number" name="interval_value" min="1" max="120" aria-label="Co ile" placeholder="—">
-        <select name="interval_unit" aria-label="Jednostka">{% for k, v in UNITS.items() %}<option value="{{ k }}" {{ 'selected' if k == 'months' }}>{{ v }}</option>{% endfor %}</select></div></div>
-  </div>
-  <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("plus") }}Dodaj</button></div>
-</form>
 
 {% for k, m in SECTIONS.items() %}
 {% set H = k not in MODULES %}

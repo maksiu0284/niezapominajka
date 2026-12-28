@@ -8,7 +8,11 @@
 <div class="notice notice-warn">{{ icon("alert") }}<span class="grow">Przy dostępie spoza firmy włącz logowanie dwuetapowe.</span><a class="btn btn-sm" href="/panel/ustawienia#bezpieczenstwo">Ustawienia</a></div>
 {% endif %}
 {% if output %}
-<div class="flash flash-{{ 'ok' if output.ok else 'error' }}" style="margin-bottom:var(--space-4)">{{ icon("info") }}<pre class="cmd-out">{{ output.text }}</pre></div>
+<div class="flash flash-{{ 'ok' if output.ok else 'error' }}" style="margin-bottom:var(--space-4)">{{ icon("info") }}<div class="grow stack" style="min-width:0">
+  <span>{{ output.text }}</span>
+  {% if output.cmd %}<pre class="cmd-out" id="ts-cmd">{{ output.cmd }}</pre><div><button class="btn btn-sm" type="button" data-copy="ts-cmd">{{ icon("copy") }}Kopiuj polecenie</button></div>{% endif %}
+  {% if output.details %}<details><summary class="small">Szczegóły</summary><pre class="cmd-out">{{ output.details }}</pre></details>{% endif %}
+</div></div>
 {% endif %}
 <div class="grid grid-3" style="margin-bottom:var(--space-5)">
   <div class="card card-pad"><p class="muted small">Sieć firmowa</p><p><code>{{ lan }}</code></p></div>

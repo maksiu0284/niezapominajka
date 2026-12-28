@@ -23,6 +23,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import access, config, db, files, history as hist, hosty, https_lan, kod_instalacyjny, kopie, leave, notify, security, sekrety, services as svc, sessions, totp
 
@@ -226,6 +227,7 @@ app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="st
 ASSET_V = hashlib.sha256(f"niezapominajka-statyczne:{config.APP_VERSION}".encode()).hexdigest()[:10]
 templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 templates.env.filters["d"] = svc.fmt_date
+templates.env.filters["dt"] = svc.fmt_datetime
 templates.env.filters["size"] = svc.human_size
 templates.env.globals.update(
     MODULES=config.MODULES, ACTIONS=config.ACTIONS, UNITS=config.INTERVAL_UNITS,
@@ -257,14 +259,16 @@ async def _redirect_handler(request, exc):
 
 
 @app.exception_handler(HTTPException)
+@app.exception_handler(StarletteHTTPException)  # także nieznany adres (404) i zła metoda (405) – strona po polsku
 async def _http_error(request, exc):
     msgs = {403: "Brak uprawnień do tej operacji.", 404: "Nie znaleziono strony lub rekordu.",
+            405: "Ten adres nie obsługuje takiego żądania.",
             400: "Nieprawidłowe żądanie. Odśwież stronę i spróbuj ponownie."}
     if request.url.path.startswith("/api/"):
         return JSONResponse({"error": exc.detail or msgs.get(exc.status_code, "Błąd")}, status_code=exc.status_code)
     return templates.TemplateResponse(
         request, "error.html",
-        {"code": exc.status_code, "message": exc.detail if isinstance(exc.detail, str) and exc.detail not in ("Not Found", "Forbidden", "Bad Request") else msgs.get(exc.status_code, "Wystąpił błąd."),
+        {"code": exc.status_code, "message": exc.detail if isinstance(exc.detail, str) and exc.detail not in ("Not Found", "Forbidden", "Bad Request", "Method Not Allowed") else msgs.get(exc.status_code, "Wystąpił błąd."),
          "user": None, "perms": None, "settings": {}, "flashes": [], "csrf": ""},
         status_code=exc.status_code,
     )
@@ -427,8 +431,9 @@ def reauth_error(request, c, form):
     if now - float(request.session.get("reauth_at") or 0) < REAUTH_SECONDS:
         return None
     pw = form.get("confirm_password") or ""
+    need_code = bool(c.user["totp_enabled"] and c.user["totp_secret"] and c.settings.get("twofa_enabled") == "1")
     if not pw:
-        return "Potwierdź tę zmianę swoim hasłem."
+        return "Potwierdź tę zmianę swoim hasłem" + (" i kodem z aplikacji." if need_code else ".")
     user = db.one("SELECT * FROM users WHERE id=?", (c.user["id"],))
     if not security.verify_password(pw, user["password_hash"]):
         security.throttle_fail(f"u:{user['username'].lower()}")
@@ -2030,8 +2035,11 @@ def _parse_user_form(form, uid=None):
     def lvl(name, allowed=(0, 1, 2)):
         v = int_or_none(form.get(name))
         return v if v in allowed else 0
-    cats = {r["id"]: lvl(f"c_{r['id']}") for r in svc.categories()}
-    sens = {k: lvl(f"s_{k}", (0, 1, 2) if meta[2] else (0, 2)) for k, meta in access.SENSITIVE.items()}
+    # Bez podglądu modułu jego rodzaje i dane wrażliwe są wyłączane – zapis (i dziennik) pokazuje faktyczny dostęp.
+    cats = {r["id"]: (lvl(f"c_{r['id']}") if perms.get(r["module"], {}).get("view") else 0) for r in svc.categories()}
+    sens = {k: (lvl(f"s_{k}", (0, 1, 2) if meta[2] else (0, 2))
+                if not meta[0] or perms.get(meta[0], {}).get("view") or k in ("report_vehicles", "report_machines") else 0)
+            for k, meta in access.SENSITIVE.items()}
     return u, perms, (cats, sens), errors
 
 
@@ -2695,7 +2703,7 @@ async def backup_confirm(request: Request):
     if err:
         flash(request, err, "error")
     else:
-        flash(request, "Potwierdzono. Przez 5 minut możesz pobierać kopie.")
+        flash(request, "Potwierdzono. Przez 5 minut możesz pobierać i usuwać kopie.")
     return go("/panel/kopie")
 
 
@@ -2707,7 +2715,7 @@ def backup_download(request: Request, name: str):
     if not p.exists() or not p.name.startswith("kopia-") or p.suffix not in (".zip", ".nzk"):
         raise HTTPException(404)
     if time.time() - float(request.session.get("reauth_at") or 0) >= REAUTH_SECONDS:
-        flash(request, "Pobranie kopii wymaga potwierdzenia hasłem.", "error")
+        flash(request, "Pobranie kopii wymaga potwierdzenia hasłem (a przy logowaniu dwuetapowym także kodem z aplikacji).", "error")
         return go("/panel/kopie")
     c.audit("backup_download", None, "kopia", None, f"Pobrano kopię {p.name}")
     security.alert("backup", f"{c.user['username']} pobrał(a) kopię zapasową {p.name}.")
@@ -2779,9 +2787,10 @@ async def backup_restore_apply(request: Request):
     except Exception as exc:  # przywracanie wróciło do stanu sprzed – pokazujemy przyczynę
         flash(request, f"Nie udało się przywrócić kopii, program wrócił do poprzedniego stanu: {exc}", "error")
         return go("/panel/kopie")
+    created = svc.fmt_datetime(preview.get("created")) if preview.get("created") else "?"
     security.audit(user, "backup", None, "kopia", None,
-                   f"Przywrócono kopię zapasową (firma: {preview.get('company', '')}, z dnia {preview.get('created', '?')}). "
-                   f"Kopia stanu sprzed przywrócenia: {safety.name}")
+                   f"Przywrócono kopię zapasową (firma: {preview.get('company', '')}, z dnia {created}). "
+                   f"Kopia stanu sprzed przywrócenia: {safety.name}", ip=client_ip(request))
     security.alert("backup", f"{user['username']} przywrócił(a) kopię zapasową. Wszyscy zostali wylogowani.", mail=True)
     try:
         await https_lan.sterownik.restart_here()  # urząd z kopii, certyfikat na adresy tego komputera

@@ -56,10 +56,17 @@ def qr_svg(data: str) -> str:
         return ""
     import io
     buf = io.BytesIO()
-    segno.make(data, error="m").save(buf, kind="svg", scale=5, border=2, dark="#1B2A4A", light="#FFFFFF",
-                                     xmldecl=False, svgns=True)
+    # viewBox (omitsize) – przeglądarka skaluje cały kod zamiast go przycinać; margines 4 modułów (norma QR).
+    segno.make(data, error="m").save(buf, kind="svg", scale=5, border=4, dark="#1B2A4A", light="#FFFFFF",
+                                     xmldecl=False, svgns=True, omitsize=True)
     return buf.getvalue().decode()
 
 
 def pretty(secret: str) -> str:
     return " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
+
+
+def groups(secret: str) -> list:
+    """Klucz w grupach po 4 znaki – odstępy robi styl strony, w tekście klucza nie ma spacji."""
+    s = (secret or "").replace(" ", "")
+    return [s[i:i + 4] for i in range(0, len(s), 4)]

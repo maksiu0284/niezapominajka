@@ -33,6 +33,16 @@ def fmt_date(value):
     return d.strftime("%d.%m.%Y") if d else "—"
 
 
+def fmt_datetime(value):
+    """„2026-12-28 16:16:05” → „28.12.2026 16:16” – ten sam zapis daty co w reszcie programu."""
+    v = str(value or "")
+    d = parse_date(v[:10])
+    if not d:
+        return "—"
+    t = v[11:16]
+    return d.strftime("%d.%m.%Y") + (f" {t}" if len(t) == 5 and t[2] == ":" else "")
+
+
 def add_interval(d: date, value: int, unit: str) -> date:
     if not d or not value or not unit:
         return None
