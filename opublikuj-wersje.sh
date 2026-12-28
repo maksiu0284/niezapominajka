@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 v = sys.argv[1]
 files = [f"Niezapominajka-{v}-instalator.exe", f"Niezapominajka-{v}-przenosna.exe", f"Niezapominajka-{v}-x86_64.AppImage", f"niezapominajka-{v}-linux-serwer.tar.gz"]
-if {p.name for p in Path(".").iterdir()} != {*files, "SHA256SUMS.txt"}:
+if {p.name for p in Path(".").iterdir()} - {"niezapominajka-sbom.spdx.json"} != {*files, "SHA256SUMS.txt"}:
     raise SystemExit("Nieprawidłowy zestaw plików w szkicu")
 for f in files:
     if Path(f).stat().st_size < 1_000_000:
@@ -31,6 +31,12 @@ if set(Path("SHA256SUMS.txt").read_text().splitlines()) != {hashlib.sha256(Path(
     raise SystemExit("Niezgodne sumy SHA256")
 print("Wszystkie cztery sumy SHA256 są poprawne")
 PY
+# Poświadczenia pochodzenia: każda paczka zbudowana przez przepływ wydania tego repozytorium.
+for f in Niezapominajka-"$v"-instalator.exe Niezapominajka-"$v"-przenosna.exe Niezapominajka-"$v"-x86_64.AppImage niezapominajka-"$v"-linux-serwer.tar.gz; do
+  gh attestation verify "$f" -R "$repo" --signer-workflow "$repo/.github/workflows/wydanie.yml" >/dev/null ||
+    { echo "Brak poprawnego poświadczenia pochodzenia: $f. Nic nie publikuję."; exit 1; }
+done
+echo "Poświadczenia pochodzenia wszystkich czterech paczek są poprawne"
 chmod +x ./*.AppImage
 echo "Pobrano do: $work"
 if [[ "$2" == --test ]]; then
