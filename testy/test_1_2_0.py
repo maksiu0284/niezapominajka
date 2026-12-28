@@ -374,3 +374,92 @@ def test_pobranie_kopii_wymaga_hasla(tmp_path):
         assert "wymaga potwierdzenia hasłem" in r.text
         html = c.get("/panel/kopie").text
         assert "Kopie nie są zaszyfrowane" in html
+
+
+# ---------------------------------------------------------------- Z1, Z3–Z6
+import time
+import httpx
+
+
+def test_kod_instalacyjny(tmp_path):
+    (tmp_path / "dane").mkdir()
+    with Serwer(tmp_path / "dane") as s:
+        c = Klient(s)
+        c.get("/kreator")
+        plik = tmp_path / "dane" / "kod-instalacyjny.txt"
+        assert plik.exists()
+        r = c.post("/kreator/firma", {"company_name": "Firma Fikcyjna", "remind_days": "30", "urgent_days": "7",
+                                      "install_code": "AAAA-BBBB-CCCC-DDDD"}, code=400)
+        assert "Nieprawidłowy kod instalacyjny" in r.text
+        kod = re.search(r"[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2,}", plik.read_text())[0]
+        c.post("/kreator/firma", {"company_name": "Firma Fikcyjna", "remind_days": "30", "urgent_days": "7",
+                                  "install_code": kod.lower().replace("-", " ")})
+        c.post("/kreator/wlasciciel", {"full_name": "Jan Fikcyjny", "username": "szef", "password": PW, "password2": PW})
+        assert not plik.exists()
+        assert s.q("select count(*) from users where role='owner'") == [(1,)]
+
+
+def test_host_i_hsts(tmp_path):
+    dane = baza("1.1.2", tmp_path / "dane")
+    with Serwer(dane) as s:
+        u = f"http://127.0.0.1:{s.port}/logowanie"
+        assert httpx.get(u, headers={"Host": "zly.example.invalid"}).status_code == 400
+        assert httpx.get(u, headers={"Host": f"localhost:{s.port}"}).status_code == 200
+        assert httpx.get(u, headers={"Host": f"100.101.102.103:{s.port}"}).status_code == 200
+        c = Klient(s, "szef")
+        c.get("/panel/ustawienia")
+        c.post("/panel/ustawienia/bezpieczenstwo", {"allowed_hosts": "terminy.firma.example", "update_check": "1",
+                                                     "confirm_password": PW})
+        assert httpx.get(u, headers={"Host": "terminy.firma.example"}).status_code == 200
+        assert "strict-transport-security" not in httpx.get(u).headers  # HSTS tylko przy HTTPS
+
+
+def test_dostep_zdalny_wymaga_2fa(tmp_path):
+    dane = baza("1.1.2", tmp_path / "dane")
+    with Serwer(dane) as s:
+        c = Klient(s, "szef")
+        c.get("/panel/dostep-zdalny")
+        r = c.post("/panel/dostep-zdalny", {"remote_mode": "tailscale", "public_url": "https://serwer.fikcja.ts.net",
+                                             "confirm_password": PW})
+        assert "wymaga logowania dwuetapowego" in r.text
+        assert s.q("select value from settings where key='remote_mode'") in ([], [("off",)], [("",)])
+        # Przy włączonym dostępie zdalnym nie da się wyłączyć 2FA
+        s.q("update settings set value='1' where key='twofa_enabled'")
+        s.q("update settings set value='tailscale' where key='remote_mode'")
+        s.q("insert or replace into settings(key,value) values('remote_mode','tailscale')")
+        c = Klient(s, "szef")  # właściciel bez 2FA zostanie poproszony o konfigurację
+        r = c.c.post("/panel/ustawienia/bezpieczenstwo", data={"csrf": c.tok, "confirm_password": PW})
+        assert s.q("select value from settings where key='twofa_enabled'") == [("1",)]
+
+
+def test_alerty_i_sesje(tmp_path):
+    dane = baza("1.1.2", tmp_path / "dane")
+    with Serwer(dane) as s:
+        a = Klient(s, "szef")
+        b = Klient(s, "szef")  # drugie urządzenie (nowe ciasteczko)
+        assert s.q("select count(*) from security_alerts where kind='device'")[0][0] == 1
+        a.c.get("/")
+        # seria błędnych haseł na konto (z jednego adresu – też liczy się dla konta)
+        x = Klient(s)
+        x.get("/logowanie")
+        for _ in range(5):
+            x.c.post("/logowanie", data={"csrf": x.tok, "username": "ewa", "password": "zle-haslo-123"})
+        assert s.q("select count(*) from security_alerts where kind='password'")[0][0] == 1
+        assert s.q("select fails from login_throttle where ip='u:ewa'") == [(5,)]
+        # Lista sesji i wylogowanie jednego urządzenia
+        html = a.get("/profil").text
+        sid = re.findall(r"/profil/sesje/([0-9a-f]{16})/wyloguj", html)
+        assert len(sid) == 1
+        a.post(f"/profil/sesje/{sid[0]}/wyloguj")
+        assert "Wyloguj" not in b.c.get("/").text or "/logowanie" in str(b.c.get("/").url)
+        assert "Nowe alerty bezpieczeństwa" in a.get("/").text
+
+
+def test_bezczynnosc_wlasciciela(tmp_path):
+    dane = baza("1.1.2", tmp_path / "dane")
+    with Serwer(dane, env={"NIEZAPOMINAJKA_BEZCZYNNOSC_MIN": "0.05"}) as s:
+        c = Klient(s, "szef")
+        assert "Wyloguj" in c.get("/").text
+        time.sleep(4)
+        r = c.c.get("/")
+        assert "/logowanie" in str(r.url) and "bezczynności" in r.text

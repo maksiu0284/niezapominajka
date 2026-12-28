@@ -24,6 +24,12 @@
 <div class="notice">{{ icon("alert") }}<span class="grow">Twoje konto właściciela nie ma kodu odzyskiwania. Wygeneruj go w profilu.</span><a class="btn btn-sm" href="/profil">Przejdź do profilu</a></div>
 {% endif %}
 
+{% if alerts %}
+<div class="notice notice-warn">{{ icon("shield") }}<span class="grow">Nowe alerty bezpieczeństwa: {{ alerts|length }}. Ostatni: {{ alerts[0].text }}</span><a class="btn btn-sm" href="/panel/bezpieczenstwo">Zobacz</a></div>
+{% endif %}
+{% if remote_no_2fa %}
+<div class="notice notice-warn">{{ icon("lock") }}<span class="grow">Dostęp zdalny jest włączony bez pełnego logowania dwuetapowego. {{ remote_no_2fa }}</span><a class="btn btn-sm" href="/panel/ustawienia#bezpieczenstwo">Ustawienia</a></div>
+{% endif %}
 {% if defects_new %}
 <div class="notice">{{ icon("wrench") }}<span class="grow">Nowe zgłoszenia usterek: {{ defects_new }}.</span><a class="btn btn-sm" href="/zgloszenia?status=new">Zobacz</a></div>
 {% endif %}

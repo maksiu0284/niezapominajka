@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, panel_tabs, errors_box with context %}
+{% from "macros.html" import icon, panel_tabs, errors_box, reauth with context %}
 {% block title %}Dostęp zdalny{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Dostęp zdalny</h1><p class="sub">Korzystanie z programu spoza sieci firmowej – telefonem w terenie albo z domu.</p></div></div>
@@ -38,6 +38,8 @@
     <p class="xs muted">Pliki musi móc odczytać konto, na którym działa program. Na serwerze Linux jest to użytkownik <code>niezapominajka</code>, który nie ma dostępu do <code>/home</code> – skopiuj pliki np. do <code>/etc/niezapominajka</code>. Program sprawdzi je przy zapisie.</p>
     <p class="xs muted">Program uruchomi się wtedy pod adresem https://. Przy Tailscale i Cloudflare nie jest to potrzebne – szyfrowanie zapewnia tunel.</p>
   </details>
+  <p class="small">{{ icon("lock") }} Dostęp spoza firmy wymaga logowania dwuetapowego włączonego w programie i skonfigurowanego u każdego właściciela.</p>
+  {{ reauth() }}
   <div class="form-actions"><button class="btn btn-primary" type="submit">{{ icon("check") }}Zapisz</button></div>
 </form>
 
@@ -53,7 +55,7 @@
     </ol>
     {% if st.tailscale %}
     <div class="row">
-      <form method="post" action="/panel/dostep-zdalny/tailscale"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="on"><button class="btn btn-primary btn-sm" type="submit">{{ icon("globe") }}Udostępnij przez Tailscale</button></form>
+      <form method="post" action="/panel/dostep-zdalny/tailscale"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="on">{{ reauth(True) }}<button class="btn btn-primary btn-sm" type="submit">{{ icon("globe") }}Udostępnij przez Tailscale</button></form>
       <form method="post" action="/panel/dostep-zdalny/tailscale"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="off"><button class="btn btn-sm" type="submit">{{ icon("x") }}Wyłącz udostępnianie</button></form>
     </div>
     {% if st.ts_serve %}<pre class="cmd-out xs">{{ st.ts_serve }}</pre>{% endif %}

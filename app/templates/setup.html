@@ -12,8 +12,11 @@
   <div><h1>Witaj w programie</h1>
   <p class="muted mt-2">Kreator przeprowadzi Cię przez wdrożenie: podasz dane firmy, utworzysz konto głównego właściciela z silnym hasłem i otrzymasz kod odzyskiwania.</p></div>
   {{ errors_box(errors) }}
+  <div class="field"><label for="install_code">Kod instalacyjny <span class="req">*</span></label>
+    <input type="text" name="install_code" id="install_code" required autocomplete="off" autocapitalize="characters" spellcheck="false" data-install-code placeholder="XXXX-XXXX-XXXX-XXXX">
+    <span class="hint">Chroni świeżą instalację przed przejęciem przez kogoś w sieci. Kod jest w pliku <code>kod-instalacyjny.txt</code> w folderze danych programu i w oknie konsoli serwera (na serwerze Linux pokazuje go też instalator).</span></div>
   <div class="field"><label for="company_name">Nazwa firmy <span class="req">*</span></label>
-    <input type="text" name="company_name" id="company_name" value="{{ data.company_name or '' }}" required autofocus></div>
+    <input type="text" name="company_name" id="company_name" value="{{ data.company_name or '' }}" required></div>
   <div class="form-grid">
     <div class="field"><label for="remind_days">Przypominaj na ile dni przed terminem</label>
       <input type="number" name="remind_days" id="remind_days" min="1" max="365" value="{{ data.remind_days if data.remind_days is defined else 30 }}" required>

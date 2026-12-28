@@ -177,7 +177,14 @@
     const box = btn.closest("[data-cat-box]");
     $$(`input[type=radio][value="${btn.dataset.catAll}"]`, box).forEach(r => { r.checked = true; });
   }));
-  // Formularz wysyłany raz (np. „Załatwione” w zgłoszeniu usterki) – drugi klik nic nie robi.
+  // Kreator: kod instalacyjny podany przez program w adresie (#kod=…) – wpisujemy go i usuwamy z adresu.
+  const codeInput = $("[data-install-code]");
+  if (codeInput) {
+    const m = location.hash.match(/kod=([A-Z0-9-]{14,})/i);
+    if (m) { codeInput.value = m[1].toUpperCase(); history.replaceState(null, "", location.pathname + location.search); }
+    (codeInput.value ? $("#company_name") : codeInput)?.focus();
+  }
+    // Formularz wysyłany raz (np. „Załatwione” w zgłoszeniu usterki) – drugi klik nic nie robi.
   $$("form[data-once]").forEach(f => f.addEventListener("submit", e => {
     if (f.dataset.sent) { e.preventDefault(); return; }
     f.dataset.sent = "1"; $$("button[type=submit]", f).forEach(b => { b.disabled = true; });

@@ -66,6 +66,26 @@ def delete_user_sessions(user_id, except_token_hash=None):
         db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
 
 
+def list_user_sessions(user_id, current_hash=None):
+    """Z5: lista sesji konta (urządzenia) do panelu i profilu. sid = początek skrótu identyfikatora."""
+    rows = db.query("SELECT id, created_at, last_seen, ip, user_agent FROM sessions WHERE user_id=? AND expires_at>? "
+                    "ORDER BY last_seen DESC", (user_id, _now()))
+    for r in rows:
+        r["sid"] = r["id"][:16]
+        r["current"] = bool(current_hash) and r["id"] == current_hash
+        r.pop("id")
+    return rows
+
+
+def delete_session(user_id, sid):
+    if not sid or len(sid) < 16:
+        return 0
+    rows = db.query("SELECT id FROM sessions WHERE user_id=? AND substr(id,1,16)=?", (user_id, sid[:16]))
+    for r in rows:
+        db.execute("DELETE FROM sessions WHERE id=?", (r["id"],))
+    return len(rows)
+
+
 def count_user_sessions(user_id):
     return db.one("SELECT COUNT(*) n FROM sessions WHERE user_id=? AND expires_at>?", (user_id, _now()))["n"]
 

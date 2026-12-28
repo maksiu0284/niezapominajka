@@ -13,7 +13,7 @@ import webbrowser
 
 import uvicorn
 
-from . import config, db, sekrety, services as svc
+from . import config, db, kod_instalacyjny, sekrety, services as svc
 
 
 EXIT_NEWER_DATABASE = 3  # ten sam kod w niezapominajka.service (bez ponawiania startu)
@@ -43,6 +43,20 @@ def _is_ours():
     return False
 
 
+def _install_code():
+    """Z3: przed utworzeniem właściciela – kod instalacyjny do kreatora (plik w folderze danych + konsola)."""
+    if db.one("SELECT id FROM users WHERE role='owner' LIMIT 1"):
+        kod_instalacyjny.remove()
+        return None
+    return kod_instalacyjny.ensure()
+
+
+def start_url():
+    """Adres otwierany po starcie; przy pierwszym uruchomieniu – kreator z kodem w części po # (nie trafia do serwera)."""
+    code = _install_code()
+    return local_url() + (f"/kreator#kod={code}" if code else "")
+
+
 def make_server():
     db.init()
     cert, key, problem = svc.tls_files(db.get_settings())
@@ -61,6 +75,9 @@ def make_server():
 def banner():
     lines = [f"{config.APP_NAME} {config.APP_VERSION}", f"Dane programu: {config.DATA_DIR}",
              f"Na tym komputerze: {local_url()}"]
+    code = _install_code()
+    if code:
+        lines.append(f"Kod instalacyjny do kreatora: {code}  (także w pliku {kod_instalacyjny.path()})")
     if config.HOST not in ("127.0.0.1", "localhost"):
         lines.append(f"W sieci firmowej (telefon, inne komputery): {svc.lan_url()}")
     return lines
@@ -97,7 +114,7 @@ def run_console(open_browser=False):
         print("  " + line)
     print("  Zatrzymanie: Ctrl+C\n")
     if open_browser:
-        threading.Timer(1.5, lambda: webbrowser.open(local_url())).start()
+        threading.Timer(1.5, lambda: webbrowser.open(start_url())).start()
     server.run()
     return 0
 
@@ -137,7 +154,8 @@ def _open_browser(url):
 def run_desktop(open_browser=True):
     if _port_busy():
         if _is_ours():
-            _open_browser(local_url())
+            code = kod_instalacyjny._read()
+            _open_browser(local_url() + (f"/kreator#kod={code}" if code else ""))
             return 0
         _message(config.APP_NAME, f"Port {config.PORT} jest zajęty przez inny program. "
                                   f"Uruchom Niezapominajkę z opcją --port, np. --port 8080.")
@@ -160,7 +178,7 @@ def run_desktop(open_browser=True):
         _message(config.APP_NAME, f"Nie udało się uruchomić serwera. Szczegóły w pliku {config.LOG_FILE}.")
         return 1
     if open_browser:
-        _open_browser(local_url())
+        _open_browser(start_url())
 
     def stop():
         server.should_exit = True

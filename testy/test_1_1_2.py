@@ -277,9 +277,11 @@ def test_kreator_zero(tmp_path):
         html = c.get("/kreator").text
         assert (pole(html, "remind_days"), pole(html, "urgent_days")) == ("30", "7")
         # 0 dni przypomnienia jest poza zakresem 1–365: ma być błąd, a nie cicha zamiana na 30.
-        html = c.post("/kreator/firma", {"company_name": "Firma Testowa", "remind_days": "0", "urgent_days": "0"}).text
+        kod = re.search(r"[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2,}", (tmp_path / "dane" / "kod-instalacyjny.txt").read_text())[0]
+        html = c.post("/kreator/firma", {"company_name": "Firma Testowa", "remind_days": "0", "urgent_days": "0",
+                                         "install_code": kod}).text
         assert "1–365" in html and (pole(html, "remind_days"), pole(html, "urgent_days")) == ("0", "0")
-        c.post("/kreator/firma", {"company_name": "Firma Testowa", "remind_days": "14", "urgent_days": "0"})
+        c.post("/kreator/firma", {"company_name": "Firma Testowa", "remind_days": "14", "urgent_days": "0", "install_code": kod})
         c.post("/kreator/wlasciciel", {"full_name": "Jan Testowy", "username": "szef", "password": PW, "password2": PW})
         assert s.q("select key,value from settings where key in ('remind_days','urgent_days') order by key") == [
             ("remind_days", "14"), ("urgent_days", "0")]

@@ -63,7 +63,10 @@ PORTABLE = FROZEN and os.name == "nt" and "program files" not in str(Path(sys.ex
 
 LOGIN_FREE_FAILS = 5        # tyle błędów z jednego adresu bez opóźnienia
 LOGIN_MAX_DELAY = 15 * 60   # najdłuższe opóźnienie kolejnej próby (sekundy)
+LOGIN_ACCOUNT_MAX_DELAY = 5 * 60  # od 1.2.0: najdłuższe opóźnienie dla jednego konta (próby z wielu adresów)
 SESSION_HOURS = 12
+# od 1.2.0: właściciel wylogowany po 30 minutach bezczynności (zmienna NIEZAPOMINAJKA_BEZCZYNNOSC_MIN zmienia czas)
+OWNER_IDLE_MINUTES = float(os.environ.get("NIEZAPOMINAJKA_BEZCZYNNOSC_MIN") or 30)
 BACKUP_KEEP = 14
 
 USER_CHANNELS = {

@@ -8,7 +8,7 @@
   <div>
     <h1>{{ APP_NAME }}</h1>
     <p class="sub">{{ APP_TAGLINE }}</p>
-    <p class="small mt-2">Wersja <strong>{{ APP_VERSION }}</strong>{% if update_available(settings) %} · <a href="{{ settings.update_url or HOMEPAGE }}" target="_blank" rel="noopener">dostępna nowa wersja {{ settings.update_latest }}</a>{% endif %}</p>
+    {% if user %}<p class="small mt-2">Wersja <strong>{{ APP_VERSION }}</strong>{% if update_available(settings) %} · <a href="{{ settings.update_url or HOMEPAGE }}" target="_blank" rel="noopener">dostępna nowa wersja {{ settings.update_latest }}</a>{% endif %}</p>{% endif %}
   </div>
 </div>
 <div class="grid grid-2 mt-4" style="align-items:start">

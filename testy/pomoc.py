@@ -26,8 +26,9 @@ def baza(wersja, folder):
 
 
 class Serwer:
-    def __init__(self, dane):
+    def __init__(self, dane, env=None):
         self.dane = Path(dane)
+        self.env = env or {}
         self.log = self.dane.parent / (self.dane.name + "-serwer.log")
 
     def __enter__(self):
@@ -38,6 +39,7 @@ class Serwer:
         for k in list(env):
             if k.startswith("NIEZAPOMINAJKA_"):
                 env.pop(k)
+        env.update(self.env)
         self.out = open(self.log, "ab")
         self.p = subprocess.Popen([sys.executable, "run.py", "--serwer", "--host", "127.0.0.1", "--port", str(self.port),
                                    "--dane", str(self.dane)], cwd=ROOT, env=env, stdout=self.out, stderr=subprocess.STDOUT)

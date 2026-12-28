@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from starlette.datastructures import UploadFile
 
-from . import access, config, db, importer, leave, notify, security, sekrety, services as svc, sessions, totp
+from . import access, config, db, hosty, importer, leave, notify, security, sekrety, services as svc, sessions, totp
 from .main import _filtered_terms, app, ctx, reauth_error, require_export, templates, flash, form_data, go, int_or_none, load_user, owner_exists, render
 
 
@@ -398,6 +398,18 @@ def remote_page(request: Request):
                   port=config.PORT, lan=svc.lan_url(), output=None)
 
 
+def remote_2fa_problem(s):
+    """Z1: dostęp spoza firmy tylko z logowaniem dwuetapowym – włączonym w programie i skonfigurowanym u każdego
+    aktywnego właściciela. Zwraca opis braku albo None."""
+    if s.get("twofa_enabled") != "1":
+        return ("Dostęp zdalny wymaga logowania dwuetapowego. Włącz je w Ustawienia → Bezpieczeństwo "
+                "i skonfiguruj na kontach właścicieli.")
+    bez = [u["username"] for u in db.query("SELECT username FROM users WHERE role='owner' AND active=1 AND totp_enabled=0")]
+    if bez:
+        return "Dostęp zdalny wymaga logowania dwuetapowego u każdego właściciela. Brak u: " + ", ".join(bez) + "."
+    return None
+
+
 @app.post("/panel/dostep-zdalny")
 async def remote_save(request: Request):
     c = ctx(request)
@@ -408,6 +420,14 @@ async def remote_save(request: Request):
     url = (form.get("public_url") or "").strip().rstrip("/")
     cert, key = (form.get("https_cert") or "").strip(), (form.get("https_key") or "").strip()
     errors = []
+    if mode != (c.settings.get("remote_mode") or "off") or url != (c.settings.get("public_url") or ""):
+        err = reauth_error(request, c, form)
+        if err:
+            errors.append(err)
+    if mode != "off":
+        missing = remote_2fa_problem(c.settings)
+        if missing:
+            errors.append(missing)
     if url and not url.startswith(("https://", "http://")):
         errors.append("Adres publiczny musi zaczynać się od https://")
     if bool(cert) != bool(key):
@@ -428,8 +448,9 @@ async def remote_save(request: Request):
     msg = "Zapisano ustawienia dostępu zdalnego."
     if restart:
         msg += " Zmiana certyfikatu HTTPS zadziała po ponownym uruchomieniu programu."
-    if mode != "off" and c.settings.get("twofa_enabled") != "1":
-        flash(request, "Przy dostępie spoza firmy zalecamy włączenie logowania dwuetapowego (Ustawienia → Bezpieczeństwo).", "warn")
+    if mode != before.get("remote_mode"):
+        security.alert("remote", f"{c.user['username']} zmienił(a) dostęp zdalny: {config.REMOTE_MODES[mode]}.")
+    hosty.reset_cache()
     flash(request, msg)
     return go("/panel/dostep-zdalny")
 
@@ -460,6 +481,10 @@ async def remote_tailscale(request: Request):
         return go("/panel/dostep-zdalny")
     action = form.get("action")
     if action == "on":
+        problem = reauth_error(request, c, form) or remote_2fa_problem(c.settings)
+        if problem:
+            flash(request, problem, "error")
+            return go("/panel/dostep-zdalny")
         # Własny certyfikat programu jest na inną nazwę niż 127.0.0.1, dlatego Tailscale go tu nie sprawdza.
         scheme = "https+insecure" if svc.RUN["scheme"] == "https" else "http"
         code, out = _run([ts, "serve", "--bg", f"{scheme}://127.0.0.1:{config.PORT}"], timeout=30)
@@ -495,6 +520,24 @@ async def security_save(request: Request):
     form = await form_data(request)
     twofa = "1" if form.get("twofa_enabled") else "0"
     upd = "1" if form.get("update_check") else "0"
+    hsts = "1" if form.get("hsts") else "0"
+    hosts = ", ".join(h for h in ((form.get("allowed_hosts") or "").replace(";", ",").replace("\n", ",").split(","))
+                      if h.strip()) if "allowed_hosts" in form else c.settings.get("allowed_hosts", "")
+    hosts = ", ".join(x.strip() for x in hosts.split(",") if x.strip())[:1000]
+    if twofa != c.settings.get("twofa_enabled") or hosts != (c.settings.get("allowed_hosts") or ""):
+        err = reauth_error(request, c, form)
+        if err:
+            flash(request, err, "error")
+            return go("/panel/ustawienia#bezpieczenstwo")
+    if twofa == "0" and (c.settings.get("remote_mode") or "off") != "off":
+        flash(request, "Nie można wyłączyć logowania dwuetapowego, gdy włączony jest dostęp zdalny. "
+                       "Najpierw wyłącz dostęp zdalny (Panel → Dostęp zdalny).", "error")
+        return go("/panel/ustawienia#bezpieczenstwo")
+    for key, val, label in (("hsts", hsts, "HSTS"), ("allowed_hosts", hosts, "Dozwolone adresy")):
+        if val != (c.settings.get(key) or ("0" if key == "hsts" else "")):
+            db.set_setting(key, val)
+            c.audit("settings", None, "ustawienia", None, f"Zmieniono: {label}", {key: c.settings.get(key, "")}, {key: val})
+    hosty.reset_cache()
     if twofa != c.settings.get("twofa_enabled"):
         db.set_setting("twofa_enabled", twofa)
         c.audit("twofa", None, "ustawienia", None, "Włączono logowanie dwuetapowe (obowiązkowe dla właścicieli)" if twofa == "1"

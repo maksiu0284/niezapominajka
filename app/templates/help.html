@@ -3,7 +3,7 @@
 {% block title %}Pomoc{% endblock %}
 {% block card_class %}auth-wide{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Pomoc</h1><p class="sub">{{ APP_NAME }} {{ APP_VERSION }} – {{ APP_TAGLINE }}</p></div></div>
+<div class="page-head"><div><h1>Pomoc</h1><p class="sub">{{ APP_NAME }}{% if user %} {{ APP_VERSION }}{% endif %} – {{ APP_TAGLINE }}</p></div></div>
 <div class="help">
 <nav class="card card-pad help-toc no-print" aria-label="Spis treści">
   <strong>Spis treści</strong>

@@ -214,7 +214,7 @@
 
 {% macro panel_tabs(active) %}
 <nav class="tabs no-print" aria-label="Panel właściciela">
-  {% for href, key, label in [("/panel", "index", "Przegląd"), ("/panel/uzytkownicy", "users", "Użytkownicy"), ("/panel/rodzaje", "cats", "Rodzaje spraw"), ("/panel/pola", "fields", "Własne pola"), ("/panel/ustawienia", "settings", "Ustawienia"), ("/panel/powiadomienia", "notify", "Powiadomienia"), ("/panel/dostep-zdalny", "remote", "Dostęp zdalny"), ("/panel/import", "import", "Import"), ("/panel/kopie", "backups", "Kopie zapasowe"), ("/panel/dziennik", "audit", "Dziennik zdarzeń")] %}
+  {% for href, key, label in [("/panel", "index", "Przegląd"), ("/panel/uzytkownicy", "users", "Użytkownicy"), ("/panel/rodzaje", "cats", "Rodzaje spraw"), ("/panel/pola", "fields", "Własne pola"), ("/panel/ustawienia", "settings", "Ustawienia"), ("/panel/powiadomienia", "notify", "Powiadomienia"), ("/panel/dostep-zdalny", "remote", "Dostęp zdalny"), ("/panel/import", "import", "Import"), ("/panel/kopie", "backups", "Kopie zapasowe"), ("/panel/dziennik", "audit", "Dziennik zdarzeń"), ("/panel/bezpieczenstwo", "alerts", "Alerty")] %}
   <a href="{{ href }}" class="{{ 'active' if active == key }}">{{ label }}</a>
   {% endfor %}
 </nav>
@@ -235,4 +235,12 @@
 </div>
 {% endif %}
 {% endif %}
+{% endmacro %}
+{% macro session_rows(list, action) %}
+<div class="table-wrap"><table class="table resp"><thead><tr><th>Urządzenie</th><th>Adres</th><th>Ostatnio</th><th></th></tr></thead><tbody>
+{% for x in list %}<tr><td data-l="Urządzenie">{{ (x.user_agent or "—")|truncate(70) }}{% if x.current %} <span class="pill">to urządzenie</span>{% endif %}</td>
+<td data-l="Adres">{{ x.ip or "—" }}</td><td data-l="Ostatnio">{{ (x.last_seen or "")[:16] }}</td>
+<td>{% if not x.current %}<form method="post" action="{{ action|replace('SID', x.sid) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm" type="submit">{{ icon("logout") }}Wyloguj</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">Brak aktywnych sesji.</td></tr>{% endfor %}
+</tbody></table></div>
 {% endmacro %}

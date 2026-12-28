@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, panel_tabs, errors_box, confirm_delete, reauth with context %}
+{% from "macros.html" import icon, panel_tabs, errors_box, confirm_delete, reauth, session_rows with context %}
 {% set editing = u.id is defined and u.id %}
 {% block title %}{{ "Konto: " ~ u.username if editing else "Nowe konto" }}{% endblock %}
 {% block content %}
@@ -116,4 +116,10 @@
   <div class="form-actions"><a class="btn" href="/panel/uzytkownicy">Anuluj</a><span class="spacer"></span>
     <button class="btn btn-primary" type="submit">{{ icon("check") }}{{ "Zapisz" if editing else "Utwórz konto" }}</button></div>
 </form>
+{% if editing and user_sessions is defined and not protected %}
+<section class="card card-pad stack mt-4" id="sesje">
+  <h2>{{ icon("phone") }} Zalogowane urządzenia</h2>
+  {{ session_rows(user_sessions, "/panel/uzytkownicy/%s/sesje/SID/wyloguj"|format(u.id)) }}
+</section>
+{% endif %}
 {% endblock %}

@@ -4,6 +4,7 @@ Aplikacja webowa (FastAPI + Jinja2 + SQLite) działająca na serwerze w sieci fi
 Copyright (C) 2026 Maksymilian Staszewski <maksymilianstaszewski@gmail.com>
 Licencja: GNU AGPL-3.0 – https://github.com/maksiu0284/niezapominajka
 """
+import hashlib
 import json
 import math
 import re
@@ -23,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile
 
-from . import access, config, db, files, history as hist, kopie, leave, notify, security, sekrety, services as svc, sessions, totp
+from . import access, config, db, files, history as hist, hosty, kod_instalacyjny, kopie, leave, notify, security, sekrety, services as svc, sessions, totp
 
 # ======================================================================
 #  START APLIKACJI
@@ -94,6 +95,13 @@ PAGE_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inl
             "frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'")
 
 
+def _host_ok(scope):
+    for k, v in scope.get("headers") or []:
+        if k == b"host":
+            return hosty.allowed(v.decode("latin-1"))
+    return False
+
+
 class SecurityHeadersMiddleware:
     """Nagłówki bezpieczeństwa dla każdej odpowiedzi; strony po zalogowaniu nie trafiają do pamięci podręcznej."""
 
@@ -106,6 +114,15 @@ class SecurityHeadersMiddleware:
             return
         path = scope.get("path", "")
         static = path.startswith("/static/") or path in ("/sw.js", "/manifest.webmanifest", "/offline")
+        if not _host_ok(scope):
+            body = ("<!doctype html><meta charset=utf-8><title>Nieznany adres</title><p>Ten adres serwera nie jest na liście "
+                    "dozwolonych. Właściciel może go dodać w Panel → Ustawienia → Bezpieczeństwo (na komputerze z programem "
+                    "zawsze działa http://localhost).</p>").encode()
+            await send({"type": "http.response.start", "status": 400,
+                        "headers": [(b"content-type", b"text/html; charset=utf-8"), (b"cache-control", b"no-store")]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        hsts = scope.get("scheme") == "https" and db.get_settings().get("hsts") == "1"
         if kopie.maintenance.is_set() and not static:
             body = "<!doctype html><meta charset=utf-8><title>Przerwa</title><p>Trwa przywracanie kopii zapasowej. Spróbuj za minutę.</p>".encode()
             await send({"type": "http.response.start", "status": 503,
@@ -127,6 +144,8 @@ class SecurityHeadersMiddleware:
                 }
                 if not static:
                     add[b"cache-control"] = b"no-store"
+                if hsts:
+                    add[b"strict-transport-security"] = b"max-age=31536000"
                 for k, v in add.items():
                     if k not in present:
                         hdrs.append((k, v))
@@ -139,18 +158,21 @@ class SecurityHeadersMiddleware:
 app.add_middleware(sessions.ServerSessionMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
+# Skrót wersji do adresów plików statycznych (?v=…) – zmienia się z wersją, ale jej nie zdradza.
+ASSET_V = hashlib.sha256(f"niezapominajka-statyczne:{config.APP_VERSION}".encode()).hexdigest()[:10]
 templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 templates.env.filters["d"] = svc.fmt_date
 templates.env.filters["size"] = svc.human_size
 templates.env.globals.update(
     MODULES=config.MODULES, ACTIONS=config.ACTIONS, UNITS=config.INTERVAL_UNITS,
-    APP_NAME=config.APP_NAME, APP_VERSION=config.APP_VERSION, STATUS_LABELS=svc.STATUS_LABELS,
+    APP_NAME=config.APP_NAME, APP_VERSION=config.APP_VERSION, ASSET_V=ASSET_V, STATUS_LABELS=svc.STATUS_LABELS,
     APP_TAGLINE=config.APP_TAGLINE, HOMEPAGE=config.HOMEPAGE, SPONSOR_URL=config.SPONSOR_URL,
     AUTHOR=config.AUTHOR, AUTHOR_EMAIL=config.AUTHOR_EMAIL, USER_CHANNELS=config.USER_CHANNELS,
     update_available=svc.update_available, REMOTE_MODES=config.REMOTE_MODES,
     lan_url=svc.lan_url, https_problem=lambda: svc.RUN["problem"],
     LEAVE_KINDS=config.LEAVE_KINDS, FILE_CATEGORIES=config.FILE_CATEGORIES, history_kinds=hist.kinds, SECTIONS={**config.MODULES, **config.HISTORY_SECTIONS},
     reveal=lambda field, value: db.reveal(field, value),
+    sessions_of=lambda uid, current=None: sessions.list_user_sessions(uid, current),
     history_custom=lambda module: svc.custom_fields(hist.section(module)), HISTORY_RESULTS=config.HISTORY_RESULTS, METER=config.METER, HISTORY_MODULES=config.HISTORY_MODULES,
 )
 
@@ -178,7 +200,7 @@ async def _http_error(request, exc):
     return templates.TemplateResponse(
         request, "error.html",
         {"code": exc.status_code, "message": exc.detail if isinstance(exc.detail, str) and exc.detail not in ("Not Found", "Forbidden", "Bad Request") else msgs.get(exc.status_code, "Wystąpił błąd."),
-         "user": None, "perms": None, "settings": db.get_settings(), "flashes": [], "csrf": ""},
+         "user": None, "perms": None, "settings": {}, "flashes": [], "csrf": ""},
         status_code=exc.status_code,
     )
 
@@ -248,10 +270,19 @@ def load_user(request):
     if not user or not user["active"] or user["session_version"] != request.session.get("sv"):
         request.session.pop("uid", None)
         return None
+    now = time.time()
     login_ts = request.session.get("login_ts", 0)
-    if time.time() - login_ts > config.SESSION_HOURS * 3600:
+    if now - login_ts > config.SESSION_HOURS * 3600:
         request.session.pop("uid", None)
         return None
+    # Z6: właściciel jest wylogowywany po krótszej bezczynności (domyślnie 30 minut).
+    seen = float(request.session.get("seen") or login_ts or now)
+    if user["role"] == "owner" and now - seen > config.OWNER_IDLE_MINUTES * 60:
+        request.session.pop("uid", None)
+        request.session["idle_logout"] = True
+        return None
+    if now - seen > 60:
+        request.session["seen"] = now
     return user
 
 
@@ -278,6 +309,12 @@ async def form_data(request):
     return form
 
 
+def _public_settings():
+    """Ustawienia dla stron przed zalogowaniem: bez sekretów, nazwy firmy i danych kopii (od 1.2.0)."""
+    hidden = config.SECRET_SETTINGS | {"company_name", "backup_key", "backup_salt", "backup_dir2", sekrety.FINGERPRINT_SETTING}
+    return {k: v for k, v in db.get_settings().items() if k not in hidden}
+
+
 def render(request, name, c=None, status=200, **kw):
     if not kw.pop("keep_code", False):
         request.session.pop("show_code", None)  # kod odzyskiwania znika z sesji po opuszczeniu strony z kodem
@@ -287,10 +324,11 @@ def render(request, name, c=None, status=200, **kw):
         "perms": c.perms if c else None,
         "is_owner": c.is_owner if c else False,
         "acc": c.acc if c else None,
-        "settings": c.settings if c else db.get_settings(),
+        "settings": c.settings if c else _public_settings(),
         "flashes": flashes,
         "csrf": security.csrf_token(request.session),
         "path": request.url.path,
+        "session_hash": request.scope.get("nz_session_hash"),
         "today": date.today().isoformat(),
     }
     context.update(kw)
@@ -438,15 +476,16 @@ def _mark_images(rows):
 
 @app.get("/sw.js")
 def service_worker():
-    return FileResponse(config.BASE_DIR / "static" / "js" / "sw.js", media_type="application/javascript",
-                        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
+    # Numer wersji nie jest widoczny przed zalogowaniem – w adresach plików jest tylko jej skrót (od 1.2.0).
+    js = (config.BASE_DIR / "static" / "js" / "sw.js").read_text(encoding="utf-8").replace(config.APP_VERSION, ASSET_V)
+    return Response(js, media_type="application/javascript",
+                    headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
 
 
 @app.get("/manifest.webmanifest")
 def manifest():
-    name = db.get_settings().get("company_name") or config.APP_NAME
-    data = {
-        "name": f"{config.APP_NAME} – {name}" if name != config.APP_NAME else config.APP_NAME,
+    data = {  # bez nazwy firmy – manifest jest dostępny przed zalogowaniem (od 1.2.0)
+        "name": config.APP_NAME,
         "short_name": config.APP_NAME,
         "description": config.APP_TAGLINE,
         "start_url": "/",
@@ -483,6 +522,8 @@ def _setup_step(request):
 def setup_get(request: Request, krok: int = 0):
     if owner_exists() and not request.session.get("setup_code"):
         return go("/logowanie")
+    if not owner_exists():
+        kod_instalacyjny.ensure()
     step = _setup_step(request)
     if krok == 1 and step == 2:
         step = 1
@@ -495,6 +536,16 @@ async def setup_company(request: Request):
     if owner_exists():
         return go("/logowanie")
     form = await form_data(request)
+    ip_key = f"kreator:{client_ip(request)}"
+    wait = security.throttle_wait(ip_key)
+    if wait:
+        return render(request, "setup.html", step=1, data={}, errors=[f"Za dużo prób. Spróbuj za {wait} s."], status=429)
+    if not kod_instalacyjny.check(form.get("install_code")):
+        security.throttle_fail(ip_key)
+        return render(request, "setup.html", step=1, data={k: form.get(k) for k in ("company_name", "remind_days", "urgent_days")},
+                      errors=["Nieprawidłowy kod instalacyjny. Znajdziesz go w pliku kod-instalacyjny.txt w folderze danych "
+                              "programu albo w oknie konsoli serwera."], status=400)
+    security.throttle_reset(ip_key)
     name = (form.get("company_name") or "").strip()
     remind, urgent = int_or_none(form.get("remind_days")), int_or_none(form.get("urgent_days"))
     remind = 30 if remind is None else remind
@@ -552,6 +603,7 @@ async def setup_owner(request: Request):
                    ip=client_ip(request))
     request.session["setup_code"] = code
     request.session["setup_uid"] = uid
+    kod_instalacyjny.remove()
     return go("/kreator")
 
 
@@ -618,13 +670,61 @@ def _start_session(request, user):
                (db.now_str(), user["id"]))
 
 
-def _register_fail(user, request, reason):
+def _account_key(username):
+    return "u:" + (username or "").strip().lower()[:80]
+
+
+def _register_fail(user, request, reason, username=None):
     security.throttle_fail(client_ip(request))
+    if user or username:
+        # Z6: spowolnienie także dla konta (próby z wielu adresów), bez trwałej blokady.
+        key = _account_key(user["username"] if user else username)
+        security.throttle_fail(key, max_delay=config.LOGIN_ACCOUNT_MAX_DELAY)
+        if user:
+            fails = (db.one("SELECT fails FROM login_throttle WHERE ip=?", (key,)) or {}).get("fails", 0)
+            if fails == config.LOGIN_FREE_FAILS or (fails > config.LOGIN_FREE_FAILS and fails % 20 == 0):
+                security.alert("password", f"Seria błędnych haseł dla konta {user['username']}: {fails} prób "
+                                           f"(ostatnia z adresu {client_ip(request)}).", user["id"])
     security.audit(user, "login_failed", None, "konto", user["id"] if user else None, reason, ip=client_ip(request))
 
 
-def _throttled(request):
-    return security.throttle_wait(client_ip(request))
+def _throttled(request, username=None):
+    wait = security.throttle_wait(client_ip(request))
+    if username:
+        wait = max(wait, security.throttle_wait(_account_key(username)))
+    return wait
+
+
+DEVICE_COOKIE = "niezapominajka_urzadzenie"
+
+
+def _device_check(request, response, user):
+    """Z5: rozpoznawanie urządzenia (losowy znacznik w ciasteczku). Nowe urządzenie konta – alert dla właścicieli."""
+    raw = request.cookies.get(DEVICE_COOKIE) or ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", raw):
+        raw = secrets.token_urlsafe(24)
+    dev = hashlib.sha256(("urzadzenie:" + raw).encode()).hexdigest()
+    ua = (request.headers.get("user-agent") or "")[:200]
+    known = db.one("SELECT 1 FROM known_devices WHERE user_id=? AND device=?", (user["id"], dev))
+    had_any = db.one("SELECT 1 FROM known_devices WHERE user_id=? LIMIT 1", (user["id"],))
+    now = db.now_str()
+    db.execute("""INSERT INTO known_devices(user_id,device,first_seen,last_seen,ip,user_agent) VALUES(?,?,?,?,?,?)
+                  ON CONFLICT(user_id,device) DO UPDATE SET last_seen=excluded.last_seen, ip=excluded.ip,
+                  user_agent=excluded.user_agent""", (user["id"], dev, now, now, client_ip(request), ua))
+    if not known and had_any:
+        security.alert("device", f"Logowanie na konto {user['username']} z nowego urządzenia "
+                                 f"(adres {client_ip(request)}, {_short_ua(ua)}).", user["id"])
+    response.set_cookie(DEVICE_COOKIE, raw, max_age=3 * 365 * 86400, httponly=True, samesite="lax",
+                        secure=sessions.is_https(request.scope))
+    return response
+
+
+def _short_ua(ua):
+    for name in ("Edg", "Firefox", "Chrome", "Safari"):
+        if name in ua:
+            system = next((x for x in ("Android", "iPhone", "Windows", "Mac OS", "Linux") if x in ua), "")
+            return f"{ {'Edg': 'Edge'}.get(name, name)} {system}".strip()
+    return ua[:60] or "nieznana przeglądarka"
 
 
 @app.get("/logowanie", response_class=HTMLResponse)
@@ -633,7 +733,10 @@ def login_get(request: Request, next: str = "/"):
         return go("/kreator")
     if load_user(request):
         return go("/")
-    return render(request, "login.html", next=safe_back(next, "/"), error=None, insecure=insecure_connection(request))
+    idle = request.session.pop("idle_logout", None)
+    return render(request, "login.html", next=safe_back(next, "/"),
+                  error="Wylogowano po 30 minutach bezczynności (konto właściciela). Zaloguj się ponownie." if idle else None,
+                  insecure=insecure_connection(request))
 
 
 @app.post("/logowanie")
@@ -643,7 +746,7 @@ async def login_post(request: Request):
     password = form.get("password") or ""
     nxt = safe_back(form.get("next"), "/")
     insecure = insecure_connection(request)
-    wait = _throttled(request)
+    wait = _throttled(request, username)
     if wait:
         return render(request, "login.html", next=nxt, username=username, error=security.wait_message(wait),
                       insecure=insecure)
@@ -651,7 +754,7 @@ async def login_post(request: Request):
     if not user:
         security.burn_password_check(password)  # ten sam czas odpowiedzi co dla istniejącego loginu
     if not user or not security.verify_password(password, user["password_hash"]):
-        _register_fail(user, request, "Nieudane logowanie" + (f": {username[:60]}" if not user else ""))
+        _register_fail(user, request, "Nieudane logowanie" + (f": {username[:60]}" if not user else ""), username)
         return render(request, "login.html", next=nxt, username=username, error="Nieprawidłowy login lub hasło.",
                       insecure=insecure)
     if not user["active"]:
@@ -664,8 +767,9 @@ async def login_post(request: Request):
         request.session["pending_next"] = nxt
         return go("/logowanie/kod")
     _start_session(request, user)
+    security.throttle_reset(_account_key(user["username"]))
     security.audit(user, "login", None, "konto", user["id"], "Zalogowano", ip=client_ip(request))
-    return go(nxt)
+    return _device_check(request, go(nxt), user)
 
 
 def _pending_user(request):
@@ -690,7 +794,7 @@ async def login_code_post(request: Request):
     if not user:
         flash(request, "Minęło zbyt dużo czasu. Zaloguj się ponownie.", "warn")
         return go("/logowanie")
-    wait = _throttled(request)
+    wait = _throttled(request, user["username"])
     if wait:
         return render(request, "login_code.html", error=security.wait_message(wait))
     counter = totp.verify(db.reveal("totp_secret", user["totp_secret"]), form.get("code"), user["totp_last"])
@@ -700,8 +804,9 @@ async def login_code_post(request: Request):
     db.execute("UPDATE users SET totp_last=? WHERE id=?", (counter, user["id"]))
     nxt = safe_back(request.session.get("pending_next"), "/")
     _start_session(request, user)
+    security.throttle_reset(_account_key(user["username"]))
     security.audit(user, "login", None, "konto", user["id"], "Zalogowano (z kodem dwuetapowym)", ip=client_ip(request))
-    return go(nxt)
+    return _device_check(request, go(nxt), user)
 
 
 @app.post("/wyloguj")
@@ -938,6 +1043,8 @@ def dashboard(request: Request, widok: str = "todo", modul: str = "", q: str = "
     return render(request, "dashboard.html", c, terms=terms, counts=counts, view=widok, module=module,
                   q=q, mine=bool(moje), mine_count=mine_count, no_code=no_code,
                   visible_modules=visible_modules, defects_new=defects.pending_count(c),
+                  alerts=security.unseen_alerts() if c.is_owner else [],
+                  remote_no_2fa=c.is_owner and (c.settings.get("remote_mode") or "off") != "off" and extra.remote_2fa_problem(c.settings),
                   my_cards=[(m, o) for m, o in c.acc.reportable() if c.acc.caretaker_of(m, o)])
 
 
@@ -1942,7 +2049,8 @@ def user_edit(request: Request, uid: int, wzor: int = 0):
     if not u:
         raise HTTPException(404)
     return render(request, "panel/user_form.html", c, **_user_form_ctx(c, u, [], template_uid=wzor or None),
-                  protected=_primary_protected(c, u), session_count=sessions.count_user_sessions(uid))
+                  protected=_primary_protected(c, u), session_count=sessions.count_user_sessions(uid),
+                  user_sessions=sessions.list_user_sessions(uid, request.scope.get("nz_session_hash")))
 
 
 def _primary_protected(c, target):
@@ -2021,6 +2129,51 @@ async def user_update(request: Request, uid: int):
     c.audit("update", None, "konto", uid, f"Zmieniono konto {u['username']}", b, a)
     flash(request, "Zapisano konto i uprawnienia.")
     return go("/panel/uzytkownicy")
+
+
+@app.post("/panel/uzytkownicy/{uid}/sesje/{sid}/wyloguj")
+async def user_session_logout(request: Request, uid: int, sid: str):
+    """Z5: wylogowanie jednego urządzenia konta."""
+    c = ctx(request)
+    c.require_owner()
+    await form_data(request)
+    u = db.one("SELECT * FROM users WHERE id=?", (uid,))
+    if not u:
+        raise HTTPException(404)
+    if _primary_protected(c, u):
+        raise HTTPException(403)
+    n = sessions.delete_session(uid, sid)
+    c.audit("logout", None, "konto", uid, f"Wylogowano jedno urządzenie konta {u['username']}" if n else "Brak takiej sesji")
+    flash(request, "Wylogowano urządzenie." if n else "Ta sesja już wygasła.")
+    return go(f"/panel/uzytkownicy/{uid}#sesje")
+
+
+@app.post("/profil/sesje/{sid}/wyloguj")
+async def own_session_logout(request: Request, sid: str):
+    c = ctx(request)
+    await form_data(request)
+    n = sessions.delete_session(c.user["id"], sid)
+    c.audit("logout", None, "konto", c.user["id"], "Wylogowano jedno ze swoich urządzeń")
+    flash(request, "Wylogowano urządzenie." if n else "Ta sesja już wygasła.")
+    return go("/profil#sesje")
+
+
+@app.get("/panel/bezpieczenstwo", response_class=HTMLResponse)
+def security_alerts_page(request: Request):
+    c = ctx(request)
+    c.require_owner()
+    rows = db.query("SELECT a.*, u.username FROM security_alerts a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 300")
+    return render(request, "panel/alerts.html", c, rows=rows, kinds=security.ALERT_KINDS)
+
+
+@app.post("/panel/bezpieczenstwo/przeczytane")
+async def security_alerts_seen(request: Request):
+    c = ctx(request)
+    c.require_owner()
+    await form_data(request)
+    db.execute("UPDATE security_alerts SET seen=1 WHERE seen=0")
+    flash(request, "Oznaczono alerty jako przeczytane.")
+    return go("/panel/bezpieczenstwo")
 
 
 @app.post("/panel/uzytkownicy/{uid}/haslo")

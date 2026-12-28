@@ -67,14 +67,15 @@ def throttle_wait(ip) -> int:
     return max(0, int(math.ceil((r["next_allowed"] or 0) - now)))
 
 
-def throttle_fail(ip):
+def throttle_fail(ip, max_delay=None):
+    """ip – adres albo klucz konta „u:login” (od 1.2.0)."""
     ip = ip or "?"
     now = time.time()
     r = db.one("SELECT fails, last_fail FROM login_throttle WHERE ip=?", (ip,))
     fails = 1 if not r or now - (r["last_fail"] or 0) > 86400 else r["fails"] + 1
     delay = 0
     if fails >= config.LOGIN_FREE_FAILS:
-        delay = min(2 ** (fails - config.LOGIN_FREE_FAILS), config.LOGIN_MAX_DELAY)
+        delay = min(2 ** (fails - config.LOGIN_FREE_FAILS), max_delay or config.LOGIN_MAX_DELAY)
     db.execute("""INSERT INTO login_throttle(ip, fails, last_fail, next_allowed) VALUES(?,?,?,?)
                   ON CONFLICT(ip) DO UPDATE SET fails=excluded.fails, last_fail=excluded.last_fail,
                   next_allowed=excluded.next_allowed""", (ip, fails, now, now + delay))
@@ -90,7 +91,7 @@ def wait_message(seconds: int) -> str:
         t = f"{seconds} s"
     else:
         t = f"{(seconds + 59) // 60} min"
-    return f"Zbyt wiele nieudanych prób z tego urządzenia. Spróbuj ponownie za {t}."
+    return f"Zbyt wiele nieudanych prób. Spróbuj ponownie za {t}."
 
 
 def password_problems(password: str, username: str = "") -> list:
