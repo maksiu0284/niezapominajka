@@ -11,6 +11,8 @@ C="--exclude-newer ${DO}T00:00:00Z --generate-hashes --universal --python-versio
   uv pip compile $C wymagania/program.in; } > requirements.txt
 { echo "# Windows: program, ikona w zasobniku i PyInstaller (z sumami kontrolnymi)."
   uv pip compile $C wymagania/windows.in -c requirements.txt; } > wymagania/windows.txt
+# PyInstaller nie dołącza python3t.dll – w paczkach Windows tylko zwykłe paczki abi3 (bez „abi3t”).
+python3 wymagania/bez_abi3t.py wymagania/windows.txt
 { echo "# Testy i kontrola bezpieczeństwa (z sumami kontrolnymi)."
   uv pip compile $C wymagania/testy.in -c requirements.txt; } > wymagania/testy.txt
 echo "Gotowe (odcięcie $DO). Uruchom testy i pip-audit przed wydaniem."
