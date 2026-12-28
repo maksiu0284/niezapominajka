@@ -1,0 +1,74 @@
+# PRZYGOTOWANE, NIEAKTYWNE. Włączenie dopiero po próbie na telefonie i osobnej zgodzie właściciela:
+#   cp mobilna/przygotowane/mobilna-wydanie.yml .github/workflows/
+# Uruchamia się tylko po tagu mobilna-v… (np. mobilna-v1.0.0). Klucz podpisu jest wyłącznie w chronionym
+# środowisku GitHub „mobilna-podpis” (wymagane zatwierdzenie właściciela, tylko tagi mobilna-v*).
+# Wydanie NIE jest oznaczane jako „Latest” – „Latest” zostaje przy programie na komputer.
+name: Mobilna – wydanie APK
+on:
+  push:
+    tags: ['mobilna-v*']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    environment: mobilna-podpis
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: '21' }
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with: { flutter-version: '3.50.4', channel: stable }
+      - name: Android SDK 37
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null
+      - name: Zgodność numeru wersji z tagiem
+        working-directory: mobilna/app
+        run: |
+          V=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          [ "mobilna-v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME ≠ wersja $V"; exit 1; }
+      - name: Testy
+        working-directory: mobilna/app
+        run: flutter test
+      - name: Budowa APK podpisanego kluczem właściciela
+        working-directory: mobilna/app
+        env:
+          NZK_KEYSTORE_B64: ${{ secrets.NZK_KEYSTORE_B64 }}
+          NZK_KEYSTORE_HASLO: ${{ secrets.NZK_KEYSTORE_HASLO }}
+          NZK_KLUCZ_ALIAS: ${{ secrets.NZK_KLUCZ_ALIAS }}
+          NZK_KLUCZ_HASLO: ${{ secrets.NZK_KEYSTORE_HASLO }}
+        run: |
+          umask 077
+          export NZK_KEYSTORE="$RUNNER_TEMP/wydanie.jks"
+          echo "$NZK_KEYSTORE_B64" | base64 -d > "$NZK_KEYSTORE"
+          flutter build apk --release
+          rm -f "$NZK_KEYSTORE"
+      - name: Kontrola APK
+        working-directory: mobilna/app
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          ! ${BT}aapt2 dump permissions $APK | grep -q android.permission.INTERNET
+          ${BT}apksigner verify --print-certs $APK | tee podpis.txt
+          V=${GITHUB_REF_NAME#mobilna-v}
+          cp $APK "Niezapominajka-telefon-$V.apk"
+          sha256sum "Niezapominajka-telefon-$V.apk" > "Niezapominajka-telefon-$V.apk.sha256"
+      - name: Wydanie (nie „Latest”)
+        working-directory: mobilna/app
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          V=${GITHUB_REF_NAME#mobilna-v}
+          cat > notatki.md <<NOTATKI
+          Niezapominajka na telefon $V (Android 8.0 lub nowszy).
+
+          **APK działa tylko na urządzeniach zaproszonych przez właściciela** (konto Google do ograniczonej
+          dystrybucji, do 50 urządzeń). Na niezaproszonym telefonie z certyfikowanym Androidem instalacja
+          zostanie zablokowana. Program na komputer jest w wydaniu oznaczonym „Latest”.
+
+          Suma kontrolna SHA-256 jest w pliku .sha256. Odcisk certyfikatu podpisu:
+          $(grep -m1 'SHA-256' podpis.txt)
+          NOTATKI
+          gh release create "$GITHUB_REF_NAME" "Niezapominajka-telefon-$V.apk" "Niezapominajka-telefon-$V.apk.sha256" \
+            -R "$GITHUB_REPOSITORY" --title "Niezapominajka na telefon $V" --notes-file notatki.md --latest=false

@@ -51,3 +51,6 @@ app.*.map.json
 *.jks
 *.keystore
 key.properties
+
+# katalog danych testowych (główny .gitignore pomija dane/)
+!/test/dane/
