@@ -34,7 +34,7 @@ def lista():
             raise SystemExit(f"Niedozwolona ścieżka: {r}")
         if not p.is_file():
             continue
-        if str(r) not in FILES and p.suffix not in EXT and p.name != "AppRun":
+        if str(r) not in FILES and p.suffix not in EXT and p.name not in ("AppRun", "niezapominajka-https"):
             raise SystemExit(f"Plik spoza listy: {r}")
         b = p.read_bytes()
         if b.startswith((b"SQLite format", b"PK\x03\x04")) or SECRET.search(b):
