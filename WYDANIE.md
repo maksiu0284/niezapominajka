@@ -36,3 +36,5 @@ Obok folderu danych pojawia się folder z kluczem szyfrującym (`…-klucz`). Ko
 ## Wersje składników
 
 Każde wydanie powstaje na najnowszych stabilnych wersjach Pythona, bibliotek, składników paczek i narzędzi budowania – ale tylko takich, które są opublikowane co najmniej 7 dni wcześniej (wyjątek: łata na znaną lukę). Wersje są przypięte z sumami kontrolnymi w `requirements.txt` i `wymagania/`, a przed wydaniem sprawdzane narzędziem pip-audit. 1.2.0: Python 3.15.3, FastAPI 0.168.3, Starlette 1.11.2, Uvicorn 0.58.0, cryptography 51.0.1, bcrypt 5.1.0, Inno Setup 7.1.1.
+
+Znana luka bez poprawki (wyjątek zatwierdzony przez właściciela 28.12.2026): Pillow 13.0.0, [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) – tylko w paczkach Windows, gdzie Pillow otwiera wyłącznie ikonę programu w zasobniku; program nie używa `ImageMath`. Wyjątek zniknie po wydaniu poprawionej Pillow.

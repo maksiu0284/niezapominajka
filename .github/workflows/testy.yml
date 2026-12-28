@@ -30,7 +30,9 @@ jobs:
           python -m pip_audit --strict -r requirements.txt -r wymagania/testy.txt --progress-spinner off
           # Paczki tylko dla Windows (np. Pillow do ikony w zasobniku) – bez znaczników platformy, żeby nie zostały pominięte.
           sed -E "s/ ?; sys_platform == 'win32'//" wymagania/windows.txt > "$RUNNER_TEMP/windows-wszystkie.txt"
-          python -m pip_audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/windows-wszystkie.txt" --progress-spinner off
+          # Wyjątek zatwierdzony przez właściciela 2026-12-28: Pillow GHSA-rr9w-vmjp-9cg9 – dzielenie w ImageMath, bez poprawionej
+          # wersji. Pillow służy tylko do ikony w zasobniku Windows (pystray), program nie używa ImageMath. Usunąć po wydaniu poprawki.
+          python -m pip_audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/windows-wszystkie.txt" --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Analiza kodu (Bandit)
         run: python -m bandit -q -r app run.py -c wymagania/bandit.yml
       - name: Python, OpenSSL i SQLite w paczkach

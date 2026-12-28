@@ -22,7 +22,9 @@ python3 -m venv "$work/venv"
 "$work/venv/bin/python" -m pytest -q -p no:cacheprovider
 "$work/venv/bin/python" -m pip_audit --strict -r requirements.txt -r wymagania/testy.txt --progress-spinner off
 sed -E "s/ ?; sys_platform == 'win32'//" wymagania/windows.txt > "$work/windows-wszystkie.txt"
-"$work/venv/bin/python" -m pip_audit --strict --disable-pip --no-deps -r "$work/windows-wszystkie.txt" --progress-spinner off
+# Wyjątek zatwierdzony przez właściciela 2026-12-28: Pillow GHSA-rr9w-vmjp-9cg9 (ImageMath, bez poprawionej wersji;
+# Pillow tylko do ikony w zasobniku Windows). Usunąć po wydaniu poprawki.
+"$work/venv/bin/python" -m pip_audit --strict --disable-pip --no-deps -r "$work/windows-wszystkie.txt" --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
 "$work/venv/bin/python" -m bandit -q -r app run.py -c wymagania/bandit.yml
 [[ -f PLIKI.sha256 ]] && python3 packaging/zrodla.py --sprawdz
 if [[ "$tryb" == --test ]]; then echo "Test lokalny zakończony. Na GitHub nic nie wysłano."; exit 0; fi
