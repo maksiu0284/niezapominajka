@@ -77,7 +77,8 @@ Bezpieczeństwo, uprawnienia do rodzajów terminów, zgłaszanie usterek i HTTPS
 - Potwierdzanie hasłem: napis mówi także o kodzie 2FA, gdy jest wymagany, pola mają jednakową szerokość, a przy kilku formularzach na stronie widać, czego dotyczy potwierdzenie.
 - Po odebraniu podglądu modułu jego rodzaje i dane wrażliwe zapisują się jako „Brak” (wcześniej zostawały w zapisie i dzienniku, choć nic nie otwierały).
 - Pulpit: badanie pracownika, który jest też osobą odpowiedzialną, pokazuje go raz.
-- Długie nazwy, numery i uwagi (także bez spacji) łamią się w karcie; przyciski i etykiety zawijają się na telefonie i przy powiększonym tekście (krótkie słowa i numery dni w kalendarzu urlopu nie dzielą się, przyciski kart terminów nie chowają się za krawędzią). Szerokie tabele przewijają się we własnej ramce.
+- Długie nazwy, numery i uwagi (także bez spacji) łamią się w karcie; przyciski i etykiety zawijają się na telefonie i przy powiększonym tekście (krótkie słowa i numery dni w kalendarzu urlopu nie dzielą się, przyciski kart terminów nie chowają się za krawędzią). Szerokie tabele przewijają się we własnej ramce. Na bardzo wąskim ekranie dane na kartach układają się jedno pod drugim.
+- Znacznik plików stylu i skryptów (oraz pamięci aplikacji na telefonie) zależy od ich zawartości, więc telefon po aktualizacji zawsze pobiera nowy wygląd.
 - Nowe stałe testy: budowa każdej strony, pełne listy wyboru, wysyłanie każdego formularza panelu w przeglądarce, wyjście poza ekran przy 320–1920 px, elementy przycięte przez ramkę, krótkie słowa rozbite na dwa wiersze, odczyt kodu QR dekoderem i zawartość schowka.
 
 ### Instalacja i budowa

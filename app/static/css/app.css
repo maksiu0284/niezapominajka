@@ -716,3 +716,15 @@ body { overflow-wrap: break-word; }
 /* Potwierdzenie w jednym wierszu (np. Tailscale): pola kurczą się do szerokości ekranu także przy dużym tekście. */
 .reauth-inline { display: flex; width: 100%; } .reauth-inline input { min-width: 0; width: auto; flex: 1 1 min(9rem, 100%); }
 form:has(> .reauth-inline) { max-width: 100%; min-width: 0; }
+.row > form { min-width: 0; max-width: 100%; }
+/* Bardzo wąski ekran albo duży tekst: odstępy kart w pikselach (nie rosną z tekstem), wiersze historii się zawijają. */
+@media (max-width: 420px) {
+  .card-pad { padding: min(var(--space-5), 16px); }
+  .auth-card { padding: min(var(--space-5), 18px); }
+  .auth-card .card-pad { padding: min(var(--space-4), 12px); }
+  .help section ul, .help section ol, .help-toc ol { padding-left: min(1.25rem, 22px); }
+}
+.tl-acts { flex-wrap: wrap; white-space: normal; max-width: 100%; min-width: 0; }
+@media (max-width: 420px) { .kv { grid-template-columns: minmax(0, 1fr); row-gap: 0; } .kv dd { margin-bottom: var(--space-2); } }
+.auth-brand > img, .auth-brand > svg, .auth-brand > .logo { flex: none; }
+@media (max-width: 420px) { .auth { padding-left: min(var(--space-4), 12px); padding-right: min(var(--space-4), 12px); } }

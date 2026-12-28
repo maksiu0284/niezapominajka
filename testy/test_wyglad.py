@@ -182,7 +182,8 @@ def _ukladY():
     """(opis, szerokość, wysokość, motyw, powiększenie tekstu)."""
     if PELNY:
         out = [(f"{w}", w, 800 if w < 700 else 900, s, 1) for s in ("light", "dark") for w in SZEROKOSCI]
-        out += [("poziomo", 844, 390, "light", 1), ("tekst200-390", 390, 800, "light", 2), ("tekst200-1366", 1366, 900, "dark", 2)]
+        out += [("poziomo", 844, 390, "light", 1), ("tekst200-320", 320, 700, "dark", 2), ("tekst200-390", 390, 800, "light", 2),
+                ("tekst200-1366", 1366, 900, "dark", 2)]
         return out
     return [("320", 320, 700, "light", 1), ("390", 390, 800, "dark", 1), ("1366", 1366, 900, "light", 1),
             ("tekst200", 390, 800, "light", 2)]

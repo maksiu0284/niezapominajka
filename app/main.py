@@ -223,8 +223,16 @@ class SecurityHeadersMiddleware:
 app.add_middleware(sessions.ServerSessionMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
-# Skrót wersji do adresów plików statycznych (?v=…) – zmienia się z wersją, ale jej nie zdradza.
-ASSET_V = hashlib.sha256(f"niezapominajka-statyczne:{config.APP_VERSION}".encode()).hexdigest()[:10]
+def znacznik_statycznych(katalog, wersja):
+    """Skrót do adresów plików statycznych (?v=…) i nazwy pamięci PWA: zmienia się z wersją i z każdą zmianą
+    plików (także między paczkami testowymi tej samej wersji), ale wersji nie zdradza."""
+    h = hashlib.sha256(f"niezapominajka-statyczne:{wersja}".encode())
+    for p in sorted(x for x in Path(katalog).rglob("*") if x.is_file() and "__pycache__" not in x.parts):
+        h.update(p.relative_to(katalog).as_posix().encode() + b"\0" + p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()[:10]
+
+
+ASSET_V = znacznik_statycznych(config.BASE_DIR / "static", config.APP_VERSION)
 templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 templates.env.filters["d"] = svc.fmt_date
 templates.env.filters["dt"] = svc.fmt_datetime

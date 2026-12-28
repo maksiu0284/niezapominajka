@@ -17,7 +17,15 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 WERSJA = re.search(r'^APP_VERSION = "(.+)"$', (ROOT / "app/config.py").read_text(encoding="utf-8"), re.M)[1]
-ZNACZNIK = hashlib.sha256(f"niezapominajka-statyczne:{WERSJA}".encode()).hexdigest()[:10]  # jak ASSET_V w app/main.py
+def znacznik_statycznych(katalog, wersja):
+    """Jak znacznik_statycznych w app/main.py (ASSET_V): wersja i zawartość plików statycznych."""
+    h = hashlib.sha256(f"niezapominajka-statyczne:{wersja}".encode())
+    for p in sorted(x for x in Path(katalog).rglob("*") if x.is_file() and "__pycache__" not in x.parts):
+        h.update(p.relative_to(katalog).as_posix().encode() + b"\0" + p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()[:10]
+
+
+ZNACZNIK = znacznik_statycznych(ROOT / "app" / "static", WERSJA)
 CMD = [str(Path(sys.argv[1]).resolve()), *sys.argv[2:]]
 WIN = os.name == "nt"
 

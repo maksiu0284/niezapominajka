@@ -30,6 +30,14 @@ PW = "Tajne#Haslo2026x"  # fikcyjne konto „szef” z testy/baza-1.1.2.sql
 WERSJA = re.search(r'^APP_VERSION = "(.+)"$', (ROOT / "app/config.py").read_text(encoding="utf-8"), re.M)[1]
 
 
+def znacznik_statycznych(katalog, wersja):
+    """Jak znacznik_statycznych w app/main.py (ASSET_V): wersja i zawartość plików statycznych."""
+    h = hashlib.sha256(f"niezapominajka-statyczne:{wersja}".encode())
+    for p in sorted(x for x in Path(katalog).rglob("*") if x.is_file() and "__pycache__" not in x.parts):
+        h.update(p.relative_to(katalog).as_posix().encode() + b"\0" + p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()[:10]
+
+
 def krok(opis):
     print(f"== {opis}", flush=True)
 
@@ -106,7 +114,7 @@ instaluj(NOWY)
 port = wolny_port()
 p = uruchom(port)
 try:
-    znacznik = hashlib.sha256(f"niezapominajka-statyczne:{WERSJA}".encode()).hexdigest()[:10]  # ASSET_V
+    znacznik = znacznik_statycznych(ROOT / "app" / "static", WERSJA)  # ASSET_V
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/sw.js", timeout=5) as r:
         if znacznik not in r.read().decode("utf-8"):
             raise SystemExit("Zainstalowana wersja nie jest " + WERSJA)
