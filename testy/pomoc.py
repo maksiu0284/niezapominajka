@@ -12,6 +12,9 @@ from pathlib import Path
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
+# Próba gotowej paczki: NIEZAPOMINAJKA_TEST_PAKIET=folder z run.py, NIEZAPOMINAJKA_TEST_PYTHON=jej Python
+PAKIET = Path(os.environ.get("NIEZAPOMINAJKA_TEST_PAKIET") or ROOT)
+PYTHON = os.environ.get("NIEZAPOMINAJKA_TEST_PYTHON") or sys.executable
 PW = "Tajne#Haslo2026x"  # hasło fikcyjnego konta „szef” w bazach testowych
 
 
@@ -42,8 +45,8 @@ class Serwer:
                 env.pop(k)
         env.update(self.env)
         self.out = open(self.log, "ab")
-        self.p = subprocess.Popen([sys.executable, "run.py", "--serwer", "--host", self.host, "--port", str(self.port),
-                                   "--dane", str(self.dane)], cwd=ROOT, env=env, stdout=self.out, stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen([PYTHON, "run.py", "--serwer", "--host", self.host, "--port", str(self.port),
+                                   "--dane", str(self.dane)], cwd=PAKIET, env=env, stdout=self.out, stderr=subprocess.STDOUT)
         for _ in range(240):
             try:
                 httpx.get(f"http://127.0.0.1:{self.port}/logowanie", timeout=2)
