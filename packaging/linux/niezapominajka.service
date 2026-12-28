@@ -45,6 +45,8 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# Od 1.2.0 także urząd i certyfikat HTTPS: /var/lib/niezapominajka/https (klucze zaszyfrowane, prawa 600).
+# HTTPS w sieci lokalnej (port 8443) włącza: sudo niezapominajka-https wlacz – adresy wykrywane bez AF_NETLINK.
 ReadWritePaths=/var/lib/niezapominajka /var/lib/niezapominajka-klucz
 
 [Install]

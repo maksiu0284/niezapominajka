@@ -38,6 +38,7 @@ rm -rf "$DEST.new"
 mkdir -p "$DEST.new"
 cp -a "$HERE/python" "$HERE/app" "$DEST.new/"
 cp -a "$HERE/uninstall.sh" "$HERE/LICENSE" "$HERE/README.md" "$DEST.new/" 2>/dev/null || true
+cp -a "$HERE/niezapominajka-https" "$DEST.new/"
 rm -rf "$DEST.old"; [ -d "$DEST" ] && mv "$DEST" "$DEST.old"
 mv "$DEST.new" "$DEST"; rm -rf "$DEST.old"
 # Dane i klucz szyfrujący tylko dla konta programu (od 1.2.0: 700/600).
@@ -45,6 +46,8 @@ mkdir -p "$DATA" "$KEYDIR"
 chown -R niezapominajka:niezapominajka "$DATA" "$KEYDIR"
 chmod 700 "$DATA" "$KEYDIR"
 find "$DATA" "$KEYDIR" -type d -exec chmod 700 {} + ; find "$DATA" "$KEYDIR" -type f -exec chmod 600 {} +
+# Od 1.2.0: polecenie HTTPS dla serwera bez ekranu (sudo niezapominajka-https status|wlacz|napraw|wylacz).
+install -m 0755 "$DEST/niezapominajka-https" /usr/local/bin/niezapominajka-https
 sed -e "s/NIEZAPOMINAJKA_PORT=8000/NIEZAPOMINAJKA_PORT=$PORT/" -e "s/NIEZAPOMINAJKA_HOST=0.0.0.0/NIEZAPOMINAJKA_HOST=$HOST/" \
   "$HERE/niezapominajka.service" > "$UNIT"
 systemctl daemon-reload
@@ -62,6 +65,15 @@ if [ "$HOST" = "127.0.0.1" ]; then
 else
   echo "Gotowe. Otwórz w przeglądarce: http://${IP:-adres-serwera}:$PORT"
 fi
+# HTTPS: urząd, certyfikat, port i wymóg HTTPS są w folderze danych i w bazie – aktualizacja ich nie zmienia.
+HTTPS_INFO="$(/usr/local/bin/niezapominajka-https status --krotko 2>/dev/null || true)"
+if [ -n "$HTTPS_INFO" ]; then
+  echo "$HTTPS_INFO"
+  echo "Porównaj odcisk na telefonie przed instalacją certyfikatu. Pełny stan: sudo niezapominajka-https status"
+else
+  echo "HTTPS w sieci lokalnej: wyłączony. Włączenie: sudo niezapominajka-https wlacz (albo w panelu: Panel → HTTPS)."
+fi
+echo "Panel z innego komputera bez otwierania portów: ssh -L 8001:localhost:$PORT UZYTKOWNIK@${IP:-adres-serwera}, potem http://localhost:8001"
 if [ -f "$DATA/kod-instalacyjny.txt" ]; then
   echo "Kod instalacyjny do kreatora (pierwsze uruchomienie):"
   grep -Eo '[A-Z0-9]{4}(-[A-Z0-9]{4}){2,}' "$DATA/kod-instalacyjny.txt" | head -n 1

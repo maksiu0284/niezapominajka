@@ -9,10 +9,16 @@ systemctl disable --now niezapominajka 2>/dev/null || true
 rm -f "$UNIT"
 systemctl daemon-reload
 rm -rf /opt/niezapominajka
+rm -f /usr/local/bin/niezapominajka-https
 # Tylko reguła dodana przez instalator (port i komentarz „Niezapominajka”).
 if [ -n "$PORT" ] && command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -Eq "^$PORT/tcp .*# Niezapominajka[[:space:]]*$"; then
   ufw --force delete allow "$PORT/tcp" >/dev/null || true
   echo "Usunięto regułę zapory dla portu $PORT."
+fi
+# Reguła HTTPS, jeśli dodano ją komendą z instrukcji (komentarz „Niezapominajka HTTPS”).
+if command -v ufw >/dev/null 2>&1; then
+  ufw status numbered 2>/dev/null | grep -E "# Niezapominajka HTTPS[[:space:]]*$" | sed -n 's/^\[ *\([0-9]\+\)\].*/\1/p' | sort -rn | \
+    while read -r n; do ufw --force delete "$n" >/dev/null || true; echo "Usunięto regułę zapory dla HTTPS."; done || true
 fi
 if [ "${1:-}" = "--usun-dane" ]; then
   rm -rf /var/lib/niezapominajka /var/lib/niezapominajka-klucz
