@@ -1,4 +1,4 @@
-Uprawnienia do każdego rodzaju terminu, zgłaszanie usterek pojazdów i maszyn, szyfrowanie haseł i kopii zapasowych oraz mocniejsze logowanie.
+Uprawnienia do każdego rodzaju terminu, zgłaszanie usterek pojazdów i maszyn, szyfrowanie haseł i kopii zapasowych, mocniejsze logowanie oraz HTTPS w sieci lokalnej.
 
 ## Najważniejsze zmiany
 
@@ -7,6 +7,7 @@ Uprawnienia do każdego rodzaju terminu, zgłaszanie usterek pojazdów i maszyn,
 - **Usterki**: kierowca lub operator zgłasza usterkę ze zdjęciem z telefonu; osoba od serwisu ją przyjmuje i dopisuje do historii serwisowej.
 - **Szyfrowanie**: hasła powiadomień, klucze 2FA i adresy kalendarza są w bazie zaszyfrowane kluczem trzymanym poza folderem danych.
 - **Kopie**: zaszyfrowane hasłem, sprawdzane po utworzeniu, przywracane z panelu; druga kopia w innym folderze.
+- **HTTPS w sieci lokalnej**: jeden przycisk w Panel → HTTPS (albo `sudo niezapominajka-https wlacz` na serwerze bez ekranu) tworzy lokalny urząd certyfikacji ograniczony do adresów prywatnych i nazw lokalnych. Telefony instalują certyfikat ze strony `/https`, potem właściciel może wymagać HTTPS. Aktualizacja sama nie włącza HTTPS.
 - **Logowanie**: kod instalacyjny w kreatorze, dostęp zdalny tylko z 2FA, alerty o nowych urządzeniach i błędnych hasłach, lista urządzeń, krótszy czas bezczynności właściciela.
 
 Pełna lista jest w pliku [CHANGELOG.md](https://github.com/maksiu0284/niezapominajka/blob/v1.2.0/CHANGELOG.md).
@@ -25,7 +26,8 @@ Zainstaluj nową wersję na poprzedniej. Dane zostają. Przed zmianą bazy progr
 
 1. Ustaw hasło kopii (Panel → Kopie zapasowe) i zapisz je w bezpiecznym miejscu.
 2. Kopię „przed-1.2.0” i starsze zaszyfruj albo usuń – zawierają jawne hasło poczty i tokeny SMS.
-3. Sprawdź uprawnienia kont (Panel → Użytkownicy) i osoby odpowiedzialne bez dostępu (Panel → Rodzaje spraw).
+3. Kto miał własny certyfikat HTTPS z 1.1.x: adres to teraz `https://…:8443` (osobny port), „Wymagaj HTTPS” jest włączone. Tailscale z własnym certyfikatem – naciśnij ponownie „Udostępnij przez Tailscale”.
+4. Sprawdź uprawnienia kont (Panel → Użytkownicy) i osoby odpowiedzialne bez dostępu (Panel → Rodzaje spraw).
 
 Obok folderu danych pojawia się folder z kluczem szyfrującym (`…-klucz`). Kopiując program na inny komputer, kopiuj oba albo przywróć kopię zaszyfrowaną hasłem. Powrót do starszej wersji wymaga przywrócenia kopii „przed-1.2.0”.
 

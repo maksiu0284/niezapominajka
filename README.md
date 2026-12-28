@@ -86,6 +86,12 @@ Skrypt instaluje program w `/opt/niezapominajka`, a dane trzyma w `/var/lib/niez
 | restart | `sudo systemctl restart niezapominajka` |
 | aktualizacja | rozpakuj nowszą paczkę i uruchom jej `sudo ./install.sh` (dane i port zostają) |
 | odinstalowanie | `sudo /opt/niezapominajka/uninstall.sh` (dane zostają; `--usun-dane` usuwa także dane) |
+| HTTPS: stan i odcisk | `sudo niezapominajka-https status` |
+| HTTPS: włączenie | `sudo niezapominajka-https wlacz` (opcja `--port-https 8443`; „Wymagaj HTTPS” włączasz potem w panelu) |
+| HTTPS: naprawa / wyłączenie | `sudo niezapominajka-https napraw` / `sudo niezapominajka-https wylacz` |
+| panel z innego komputera | `ssh -L 8001:localhost:8000 UZYTKOWNIK@ADRES`, potem `http://localhost:8001` |
+
+Serwer bez ekranu (np. Debian bez pulpitu) nie potrzebuje przeglądarki: certyfikat powstaje na serwerze poleceniem `niezapominajka-https` albo z panelu otwartego na innym komputerze, a instaluje się go tylko na telefonach i komputerach, które łączą się z programem. Polecenie działa jako konto `niezapominajka` i po zmianie samo uruchamia usługę ponownie. Zalecany stały adres IP serwera (rezerwacja DHCP w routerze).
 
 ### Ze źródeł
 
@@ -102,6 +108,10 @@ Opcje uruchomienia, takie same dla exe, AppImage i `run.py`:
 | `--okno` | wymusza tryb okienkowy przy uruchomieniu ze źródeł |
 | `--bez-przegladarki` | nie otwiera przeglądarki po starcie |
 | `--wersja` | pokazuje wersję |
+| `--https status` | HTTPS w sieci lokalnej: adres, nazwy, ważność, odcisk SHA-256 (`--bez-qr`, `--krotko`) |
+| `--https wlacz` | tworzy urząd i certyfikat, włącza HTTPS (`--port-https 8443`), bez „Wymagaj HTTPS” |
+| `--napraw-https` | nowy certyfikat serwera z obecnego urzędu (gdy urząd jest uszkodzony – nowy urząd) |
+| `--wylacz-https` | wyłącza HTTPS; sieć wraca do zwykłego HTTP |
 
 Te same ustawienia działają przez zmienne środowiskowe `NIEZAPOMINAJKA_PORT`, `NIEZAPOMINAJKA_HOST` i `NIEZAPOMINAJKA_DANE`.
 
@@ -135,7 +145,7 @@ Własne rodzaje wpisów dodasz w **Panel → Rodzaje spraw**, a dodatkowe pola w
 ## Telefon
 
 1. Telefon musi być w tej samej sieci Wi-Fi co komputer z programem.
-2. Otwórz adres z sieci firmowej, np. `http://192.168.1.20:8000`. Adres znajdziesz:
+2. Otwórz adres z sieci firmowej, np. `http://192.168.1.20:8000` (przy włączonym HTTPS: `https://192.168.1.20:8443`, po zainstalowaniu certyfikatu – rozdział „HTTPS w sieci lokalnej”). Adres znajdziesz:
    - w Panelu właściciela;
    - w menu ikony w zasobniku (Windows);
    - w oknie programu (Linux).
@@ -155,7 +165,19 @@ Własne rodzaje wpisów dodasz w **Panel → Rodzaje spraw**, a dodatkowe pola w
 - Sesje są przechowywane na serwerze i wygasają po 12 godzinach. Wylogowanie, zmiana hasła i reset 2FA działają od razu. W profilu jest „Wyloguj wszędzie”, a właściciel może wylogować dowolne konto w panelu.
 - Login, e-mail, hasło i 2FA głównego właściciela zmienia tylko on sam. Gdy zapomni hasła, używa kodu odzyskiwania. Kod nie włącza wyłączonego konta.
 - Załączniki są sprawdzane po zawartości, nie tylko po rozszerzeniu. Pliki HTML, SVG i skrypty są odrzucane. W przeglądarce otwierają się tylko zdjęcia i PDF.
-- W sieci lokalnej program działa przez HTTP i pokazuje o tym ostrzeżenie. Przez dostęp zdalny z HTTPS ciasteczko sesji ma flagę Secure.
+- Bez HTTPS program w sieci lokalnej działa przez HTTP i pokazuje o tym ostrzeżenie. Przy HTTPS (w sieci lokalnej albo przez dostęp zdalny) ciasteczko sesji ma flagę Secure.
+
+## HTTPS w sieci lokalnej – Panel właściciela → HTTPS
+
+1. **Włącz HTTPS w sieci lokalnej** (hasło i kod 2FA). Program pokazuje listę nazw i adresów, tworzy lokalny urząd certyfikacji i certyfikat serwera. HTTPS działa na porcie 8443 (do zmiany), a zwykły adres `http://…:8000` nadal działa.
+2. Na każdym telefonie i komputerze otwórz `http://ADRES:8000/https` albo zeskanuj kod QR z panelu. Porównaj odcisk SHA-256 z ekranem komputera z programem (serwer bez ekranu: `sudo niezapominajka-https status`), pobierz certyfikat urzędu i zainstaluj go według kroków na stronie (Android: Ustawienia → Bezpieczeństwo → Szyfrowanie i dane logowania → Zainstaluj certyfikat → Certyfikat CA; Windows: dwuklik → Zaufane główne urzędy certyfikacji). Potem otwórz `https://ADRES:8443`, ponownie dodaj skrót do ekranu głównego i skopiuj nowy adres kalendarza.
+3. Gdy wszystko działa przez HTTPS, włącz **Wymagaj HTTPS**. Przycisk działa dopiero po zalogowaniu właściciela przez HTTPS z innego urządzenia. Zwykłe HTTP z sieci pokazuje wtedy tylko instrukcję i certyfikat publiczny; sesje z HTTP się kończą. `http://localhost:8000` na komputerze z programem działa dalej – korzystają z niego Tailscale, Cloudflare i naprawa (serwer bez ekranu: tunel `ssh -L 8001:localhost:8000 UZYTKOWNIK@ADRES`).
+
+Urząd ma ograniczenie nazw (tylko adresy prywatne, nazwy lokalne i nazwy tego serwera) i nie może tworzyć innych urzędów, więc nie podszyje się pod banki ani inne strony. Klucze prywatne są zaszyfrowane kluczem programu i nie trafiają do pobieranych plików, dziennika ani kopii bez hasła; kopia zaszyfrowana zawiera urząd, więc po przeniesieniu na nowy komputer telefony nie wymagają zmian. Certyfikat serwera (najwyżej 397 dni) program odnawia sam przed końcem i po zmianie adresu komputera. O końcu ważności urzędu przypomina 90, 30 i 7 dni wcześniej. Błąd certyfikatu nigdy nie przełącza programu po cichu na HTTP – naprawa: przycisk w panelu, `--napraw-https` albo `sudo niezapominajka-https napraw`.
+
+Kalendarz: Chrome na Androidzie ufa certyfikatom zainstalowanym przez użytkownika, ale wiele aplikacji kalendarza na Androidzie nie – wtedy subskrypcja przez HTTPS w sieci lokalnej nie zadziała (użyj eksportu .ics). Kalendarz Google pobiera subskrypcje przez internet, więc programu w sieci lokalnej nie widzi wcale. Outlook na Windows korzysta z magazynu certyfikatów Windows. Nie było to sprawdzane na prawdziwym telefonie.
+
+Własny certyfikat (np. z firmowego urzędu) podasz w Panel → HTTPS → „Własny certyfikat”. Z wersji 1.1.x działa dalej, ale na porcie 8443 i z włączonym „Wymagaj HTTPS”.
 
 ## Powiadomienia
 
@@ -316,6 +338,14 @@ New-NetFirewallRule -DisplayName "Niezapominajka" -Direction Inbound -Protocol T
 ```bash
 # Linux z ufw
 sudo ufw allow 8000/tcp
+# HTTPS w sieci lokalnej (port 8443) – najlepiej tylko z sieci prywatnej, np.:
+sudo ufw allow from 192.168.0.0/16 to any port 8443 proto tcp comment "Niezapominajka HTTPS"
+```
+
+Windows – port HTTPS tylko dla sieci prywatnej (instalator robi to sam):
+
+```powershell
+New-NetFirewallRule -DisplayName "Niezapominajka HTTPS" -Direction Inbound -Protocol TCP -LocalPort 8443 -Action Allow -Profile Private
 ```
 
 ## Dla twórcy – publikacja na GitHubie

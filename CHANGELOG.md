@@ -2,12 +2,13 @@
 
 ## 1.2.0 – 2026-12-28
 
-Bezpieczeństwo, uprawnienia do rodzajów terminów i zgłaszanie usterek. Dane z 1.0.x i 1.1.x zostają. Przed zmianą bazy program sam tworzy kopię z dopiskiem „przed-1.2.0” (Panel → Kopie zapasowe). Po aktualizacji wszyscy logują się ponownie.
+Bezpieczeństwo, uprawnienia do rodzajów terminów, zgłaszanie usterek i HTTPS w sieci lokalnej. Dane z 1.0.x i 1.1.x zostają. Przed zmianą bazy program sam tworzy kopię z dopiskiem „przed-1.2.0” (Panel → Kopie zapasowe). Po aktualizacji wszyscy logują się ponownie.
 
 **Ważne po aktualizacji:**
 - Program tworzy plik z kluczem szyfrującym obok folderu danych (np. `/var/lib/niezapominajka-klucz`, `%ProgramData%\Niezapominajka-klucz`, w wersji przenośnej `dane-klucz` obok `dane`). Bez niego zapisane hasła powiadomień i klucze 2FA nie dadzą się odczytać. Ustaw hasło kopii (Panel → Kopie zapasowe) – kopia zaszyfrowana zawiera klucz.
 - Kopia „przed-1.2.0” i starsze kopie zawierają jawne hasło poczty, tokeny SMS i klucze 2FA. Panel je oznacza – zaszyfruj je albo usuń.
 - Osoba odpowiedzialna za termin nie dostaje już przez to dostępu. Dotychczasowe konta zachowują dostęp, jaki miały przez moduły; w Panel → Rodzaje spraw widać osoby odpowiedzialne bez dostępu.
+- Aktualizacja sama nie włącza HTTPS. Kto miał **własny certyfikat** (Panel → Dostęp zdalny w 1.1.x), ma go teraz na osobnym porcie HTTPS **8443** (wcześniej `https://…:8000`), z włączonym „Wymagaj HTTPS”. Telefony otwierają nowy adres; Tailscale z własnym certyfikatem – naciśnij ponownie „Udostępnij przez Tailscale”.
 
 ### Uprawnienia
 
@@ -50,15 +51,25 @@ Bezpieczeństwo, uprawnienia do rodzajów terminów i zgłaszanie usterek. Dane 
 - Hasła dłuższe niż 72 bajty działają (wcześniej błąd serwera).
 - Dwa równoczesne kliknięcia „Wykonane” tworzą jeden wpis historii.
 
+### HTTPS w sieci lokalnej
+
+- Panel → HTTPS → „Włącz HTTPS w sieci lokalnej” (tylko właściciel, hasło i kod 2FA). Program sam tworzy lokalny urząd certyfikacji i certyfikat serwera; przed utworzeniem pokazuje listę nazw i adresów.
+- Urząd z ograniczeniem nazw: tylko adresy prywatne, nazwy lokalne (.local, .lan, .internal, .home.arpa) i nazwy tego serwera, bez urzędów pośrednich – nie podszyje się pod inne strony.
+- HTTPS na osobnym porcie (domyślnie 8443, do zmiany; zajęty port daje czytelny komunikat). `http://localhost:8000` na komputerze z programem działa zawsze (Tailscale, Cloudflare, naprawa).
+- Dwa kroki: najpierw oba adresy równolegle, potem „Wymagaj HTTPS” – dopiero gdy właściciel połączył się przez HTTPS z innego urządzenia. Zwykłe HTTP z sieci pokazuje wtedy tylko instrukcję i publiczny certyfikat, bez logowania, formularzy i kalendarza; sesje z HTTP kończą się.
+- Strona dla telefonu (`/https`) z instrukcją dla Androida i Windows, kodem QR w panelu, odciskiem SHA-256 i usuwaniem certyfikatu.
+- Klucze prywatne zaszyfrowane kluczem programu, prawa tylko dla programu, poza kopiami bez hasła. Kopia zaszyfrowana zawiera urząd – po przeniesieniu na inny komputer telefony nie wymagają zmian.
+- Certyfikat serwera ważny najwyżej 397 dni, odnawiany sam przed końcem i po zmianie adresu komputera. Przypomnienia o końcu ważności urzędu i własnego certyfikatu (90, 30 i 7 dni).
+- Uszkodzony lub brakujący certyfikat nigdy nie przełącza sieci po cichu na HTTP. Naprawa: przycisk w panelu, `--napraw-https`, `--wylacz-https`, `--https status`.
+- Serwer Linux bez ekranu: `sudo niezapominajka-https status|wlacz|napraw|wylacz` (działa jako konto programu, sam uruchamia usługę ponownie), panel przez tunel `ssh -L 8001:localhost:8000`. `install.sh` wypisuje adres i odcisk.
+- Instalator Windows otwiera port 8443 w zaporze tylko dla sieci prywatnej i usuwa regułę przy odinstalowaniu.
+- Własny certyfikat (zaawansowane) przeniesiony do Panel → HTTPS.
+
 ### Instalacja i budowa
 
 - Python 3.15.3 i najnowsze biblioteki (opublikowane co najmniej 7 dni wcześniej), przypięte z sumami kontrolnymi. Inno Setup 7.1.1.
 - Serwer Linux: ostrzejsze ograniczenia usługi, dane i klucz tylko dla konta programu, opcja `--tylko-lokalnie`.
 - GitHub: akcje przypięte do SHA, CodeQL, SBOM, poświadczenia pochodzenia paczek, cotygodniowe testy i sprawdzanie luk, SECURITY.md.
-
-### Nie w tym wydaniu
-
-- HTTPS w sieci firmowej z panelu (lokalny urząd certyfikacji) – przeniesione do 1.2.1.
 
 ## 1.1.2 – 2026-12-22
 
