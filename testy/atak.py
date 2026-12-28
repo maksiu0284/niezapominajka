@@ -106,9 +106,10 @@ class Firma:
     """Uruchomiony program z fikcyjną firmą. Pola: s (serwer), wl (przeglądarka właściciela), z (znaczniki),
     konta {nazwa: (login, hasło)}, ids (numery rekordów)."""
 
-    def __init__(self, dane, host="127.0.0.1"):
+    def __init__(self, dane, host="127.0.0.1", env=None):
         self.dane = Path(dane)
         self.host = host
+        self.env = env
         self.klient_host = "127.0.0.1"
         if ADRES_LAN and adres_lan():
             self.host, self.klient_host = "0.0.0.0", adres_lan()
@@ -130,7 +131,7 @@ class Firma:
             subprocess.run([PYTHON, "run.py", "--dane", str(self.dane), "--host", self.host, "--https", "wlacz",
                             "--port-https", str(HTTPS["port"])], cwd=PAKIET, env=env, check=True, capture_output=True)
             HTTPS["ca"] = self.dane / "https" / "urzad.crt"
-        self.s = Serwer(self.dane, host=self.host).__enter__()
+        self.s = Serwer(self.dane, env=self.env, host=self.host).__enter__()
         try:
             self._buduj()
         except BaseException:

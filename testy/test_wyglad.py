@@ -71,7 +71,14 @@ PUBLICZNE = ("/logowanie", "/odzyskiwanie", "/pomoc", "/o-programie", "/offline"
 
 @pytest.fixture(scope="module")
 def f(tmp_path_factory):
-    with Firma(tmp_path_factory.mktemp("wyglad") / "dane") as firma:
+    # Atrapa polecenia tailscale: strona „Dostęp zdalny” pokazuje wtedy formularz udostępnienia z potwierdzeniem.
+    atrapa = tmp_path_factory.mktemp("atrapa")
+    (atrapa / "tailscale").write_text('#!/bin/sh\n[ "$1" = status ] && [ "$2" = --json ] && '
+                                      'echo \'{"BackendState":"Running","Self":{"DNSName":"serwer.przyklad.ts.net."}}\'\n'
+                                      'exit 0\n', encoding="utf-8")
+    (atrapa / "tailscale").chmod(0o755)
+    env = {"PATH": f"{atrapa}{os.pathsep}{os.environ.get('PATH', '')}"} if os.name != "nt" else None
+    with Firma(tmp_path_factory.mktemp("wyglad") / "dane", env=env) as firma:
         firma.dlugie = _dlugie_dane(firma)
         firma.strony = _strony(firma, *firma.dlugie)
         yield firma

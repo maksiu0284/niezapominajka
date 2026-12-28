@@ -713,3 +713,6 @@ body { overflow-wrap: break-word; }
 /* Dane na kartach: kolumny rosną razem z wielkością tekstu. */
 .facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); }
 .kv { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); }
+/* Potwierdzenie w jednym wierszu (np. Tailscale): pola kurczą się do szerokości ekranu także przy dużym tekście. */
+.reauth-inline { display: flex; width: 100%; } .reauth-inline input { min-width: 0; width: auto; flex: 1 1 min(9rem, 100%); }
+form:has(> .reauth-inline) { max-width: 100%; min-width: 0; }
