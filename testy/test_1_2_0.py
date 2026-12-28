@@ -270,3 +270,107 @@ def test_brak_klucza_czytelny_komunikat(tmp_path):
     r = subprocess.run([sys.executable, "run.py", "--serwer", "--port", "1", "--dane", str(dane)], cwd=ROOT, env=env,
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 4 and "nie pasuje" in r.stderr
+
+
+# ---------------------------------------------------------------- kopie zaszyfrowane i przywracanie
+import io
+
+
+def _zip(pliki):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, d in pliki.items():
+            z.writestr(n, d)
+    return buf.getvalue()
+
+
+def _db_bytes(sql):
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "x.db"
+        con = sqlite3.connect(p)
+        con.executescript(sql)
+        con.close()
+        return p.read_bytes()
+
+
+from pathlib import Path
+
+
+def test_przywracanie_kopii(tmp_path):
+    dane = baza("1.1.2", tmp_path / "dane")
+    with Serwer(dane) as s:
+        c = Klient(s, "szef")
+        c.get("/panel/kopie")
+        potw = {"confirm_password": PW}
+        bh = "Kopia#Fikcyjna2026"
+        c.post("/panel/kopie/haslo", {"backup_password": bh, "backup_password2": bh, **potw})
+        c.post("/panel/kopie", {})
+        nzk = sorted((dane / "kopie").glob("*reczna.nzk"))[-1]
+        # Pobranie wymaga świeżego potwierdzenia – w tej sesji jest (5 minut)
+        r = c.c.get(f"/panel/kopie/{nzk.name}")
+        assert r.status_code == 200 and r.content == nzk.read_bytes()
+        assert s.q("select count(*) from security_alerts where kind='backup' and text like '%pobrał%'")[0][0] == 1
+        # Zmiana danych po kopii
+        s.q("delete from terms")
+        # Złe hasło kopii
+        r = c.post("/panel/kopie/przywroc", {"name": nzk.name, "backup_password": "zle"}, code=400)
+        assert r.status_code == 400 and "uszkodzona albo hasło" in r.text
+        # Niebezpieczne kopie
+        for nazwa, tresc, tekst in (
+                ("trasa.zip", _zip({"niezapominajka.db": b"x", "../../zly.txt": b"x"}), "niedozwoloną ścieżkę"),
+                ("trasa2.zip", _zip({"niezapominajka.db": b"x", "zalaczniki/../../x": b"x"}), "niedozwoloną ścieżkę"),
+                ("bomba.zip", _zip({"niezapominajka.db": b"x", "zalaczniki/a.txt": b"0" * (60 * 1024 * 1024)}), "podejrzanie dużych"),
+                ("nowsza.zip", _zip({"niezapominajka.db": _db_bytes(
+                    "create table users(id); create table settings(key,value); pragma user_version=999;")}), "nowszej wersji"),
+                ("smieci.nzk", b"NZKOPIA\x01" + os.urandom(200), "uszkodzona")):
+            r = c.post("/panel/kopie/przywroc", {"backup_password": bh}, code=400,
+                       files={"file": (nazwa, tresc, "application/octet-stream")})
+            assert r.status_code == 400 and tekst in r.text, (nazwa, r.text[-500:])
+        assert not (dane.parent / "zly.txt").exists()
+        # Poprawne przywrócenie z podglądem
+        r = c.post("/panel/kopie/przywroc", {"name": nzk.name, "backup_password": bh})
+        assert "Sprawdzono kopię" in r.text and "Firma Przykładowa 1.1.2" in r.text
+        r = c.post("/panel/kopie/przywroc/zatwierdz", {"action": "restore"})
+        assert "/logowanie" in str(r.url)
+        assert s.q("select count(*) from terms")[0][0] == 5
+        assert s.q("select count(*) from sessions where user_id is not null") == [(0,)]
+        assert sorted((dane / "kopie").glob("*przed-przywroceniem*"))
+        # Stara kopia sprzed 1.2.0 (.zip z jawnymi sekretami) – oznaczona i nadal przywracalna
+        c = Klient(s, "szef")
+        html = c.get("/panel/kopie").text
+        assert "zawiera jawne hasło poczty" in html
+        stara = sorted((dane / "kopie").glob("*przed-1.2.0.zip"))[0]
+        r = c.post("/panel/kopie/przywroc", {"name": stara.name, **potw})
+        assert "Sprawdzono kopię" in r.text
+        c.post("/panel/kopie/przywroc/zatwierdz", {"action": "restore"})
+        assert s.q("pragma user_version") == [(SCHEMA_VERSION,)]
+        assert b"FIKCYJNE-HASLO-SMTP-112" not in _surowe(dane)
+        # Zaszyfrowanie starej kopii z panelu usuwa jawny plik
+        c = Klient(s, "szef")
+        c.get("/panel/kopie")
+        # przywrócona baza 1.1.2 nie zna hasła kopii – ustawiamy je ponownie
+        c.post("/panel/kopie/haslo", {"backup_password": bh, "backup_password2": bh, **potw})
+        c.post("/panel/kopie/zaszyfruj", {"name": stara.name})
+        assert not stara.exists() and stara.with_suffix(".nzk").exists()
+        assert "Traceback" not in s.tekst()
+    # Odzyskanie klucza z kopii (gdy plik klucza zginął)
+    r = subprocess.run([sys.executable, "-c", "import sys;from app import kopie;"
+                        "print(len(kopie.read_key(sys.argv[1], sys.argv[2])))", str(nzk), bh],
+                       cwd=ROOT, capture_output=True, text=True,
+                       env={**{k: v for k, v in os.environ.items() if not k.startswith("NIEZAPOMINAJKA_")},
+                            "NIEZAPOMINAJKA_DANE": str(dane)})
+    assert r.stdout.strip() == "32", r.stderr
+
+
+def test_pobranie_kopii_wymaga_hasla(tmp_path):
+    dane = baza("1.1.2", tmp_path / "dane")
+    with Serwer(dane) as s:
+        c = Klient(s, "szef")
+        c.get("/panel/kopie")
+        c.post("/panel/kopie", {})
+        k = sorted((dane / "kopie").glob("*reczna.zip"))[-1]
+        r = c.c.get(f"/panel/kopie/{k.name}")
+        assert "wymaga potwierdzenia hasłem" in r.text
+        html = c.get("/panel/kopie").text
+        assert "Kopie nie są zaszyfrowane" in html

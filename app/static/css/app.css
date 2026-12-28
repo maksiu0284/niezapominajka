@@ -654,3 +654,13 @@ tr[hidden] { display: none !important; }
 .files-box { display: flex; flex-direction: column; gap: var(--space-2); }
 .files-box > .files { flex: none; }
 @media print { .scroll-y, [data-fold] { max-height: none !important; overflow: visible !important; } .fold-btn { display: none; } }
+
+/* 1.2.0: zgłoszenia usterek, poziomy uprawnień, potwierdzenie hasłem */
+.dstat-new { background: var(--urgent-soft); color: var(--overdue); }
+.dstat-accepted { background: var(--soon-soft); color: #6B5510; }
+.dstat-done { background: var(--ok-soft); color: #2E5A3A; }
+.dstat-rejected { background: var(--surface-3); color: var(--ink-2); }
+.perm-levels td:first-child { width: 55%; }
+.perm-levels .check.inline { display: inline-flex; margin-right: var(--space-3); }
+.perm-cats { margin-top: var(--space-3); }
+.input-sm { max-width: 11rem; }

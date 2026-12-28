@@ -306,62 +306,20 @@ def to_xlsx_sheets(sheets):
 
 # ---------- KOPIE ZAPASOWE ----------
 
-def _strip_sessions(conn):
-    """Kopia nie zawiera sesji: usuwa je razem ze śladami w wolnych stronach pliku."""
-    conn.execute("PRAGMA journal_mode = DELETE")
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone():
-        conn.execute("DELETE FROM sessions")
-        conn.commit()
-        conn.execute("VACUUM")
-
-
 def create_backup(label="auto"):
-    """Tworzy plik ZIP z bazą (spójna kopia SQLite) i załącznikami."""
-    config.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    zip_path = config.BACKUP_DIR / f"kopia-{stamp}-{label}.zip"
-    tmp = config.BACKUP_DIR / f".tmp-{stamp}-{secrets.token_hex(4)}"
-    tmp_db, tmp_zip = tmp.with_name(tmp.name + ".db"), tmp.with_name(tmp.name + ".zip")
-    try:
-        with closing(sqlite3.connect(config.DB_PATH)) as src, closing(sqlite3.connect(tmp_db)) as dst:
-            src.backup(dst)
-            _strip_sessions(dst)
-        with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(tmp_db, config.DB_NAME)
-            for f in config.UPLOAD_DIR.glob("*"):
-                if f.is_file():
-                    z.write(f, f"zalaczniki/{f.name}")
-        os.replace(tmp_zip, zip_path)
-    finally:
-        for f in config.BACKUP_DIR.glob(tmp.name + "*"):
-            try:
-                f.unlink()
-            except OSError:
-                pass
-    prune_backups()
-    return zip_path
-
-
-def prune_backups():
-    autos = sorted(config.BACKUP_DIR.glob("kopia-*-auto.zip"))
-    for f in autos[:-config.BACKUP_KEEP]:
-        f.unlink(missing_ok=True)
+    """Kopia zapasowa – od 1.2.0 w module kopie (zaszyfrowana hasłem, gdy hasło kopii jest ustawione)."""
+    from . import kopie
+    return kopie.create(label)
 
 
 def list_backups():
-    files = sorted(config.BACKUP_DIR.glob("kopia-*.zip"), reverse=True)
-    return [
-        {"name": f.name, "size": f.stat().st_size,
-         "time": datetime.fromtimestamp(f.stat().st_mtime).strftime("%d.%m.%Y %H:%M")}
-        for f in files
-    ]
+    from . import kopie
+    return kopie.list_backups()
 
 
 def last_auto_backup_age_hours():
-    autos = sorted(config.BACKUP_DIR.glob("kopia-*-auto.zip"))
-    if not autos:
-        return None
-    return (datetime.now().timestamp() - autos[-1].stat().st_mtime) / 3600
+    from . import kopie
+    return kopie.last_auto_age_hours()
 
 
 def human_size(n):

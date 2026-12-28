@@ -568,6 +568,7 @@ def init():
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     config.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     config.TMP_DIR.mkdir(parents=True, exist_ok=True)
+    fp, stored = _load_key()
     if _needs_upgrade():
         # Najpierw kopia. Gdy się nie uda (np. brak miejsca), program nie zmienia bazy i zgłasza błąd.
         from . import services
@@ -620,7 +621,7 @@ def init():
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('program_version',?)", (config.APP_VERSION,))
         # 1.0.2: konta nie są już blokowane po błędnych hasłach – zdejmujemy stare blokady.
         c.execute("UPDATE users SET locked_until=NULL, failed_attempts=0 WHERE locked_until IS NOT NULL OR failed_attempts<>0")
-    _init_secrets()
+    _init_secrets(fp, stored)
     # 1.0.2: klucz podpisu ciasteczek nie jest już potrzebny (sesje są na serwerze).
     try:
         (config.DATA_DIR / "klucz_sesji.txt").unlink(missing_ok=True)
@@ -660,12 +661,27 @@ def _has_encrypted(c):
                           "SELECT 1 FROM users WHERE totp_secret LIKE 'enc:v1:%' OR calendar_token LIKE 'enc:v1:%' LIMIT 1").fetchone())
 
 
-def _init_secrets():
-    """Klucz szyfrujący i zaszyfrowanie sekretów zapisanych jawnie przez starsze wersje (od 1.2.0)."""
+def _load_key():
+    """Wczytuje klucz szyfrujący przed jakąkolwiek zmianą bazy (także przed kopią „przed-aktualizacją”)."""
+    stored, has_enc = None, False
+    if config.DB_PATH.exists():
+        conn = connect()
+        try:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
+                row = conn.execute("SELECT value FROM settings WHERE key=?", (sekrety.FINGERPRINT_SETTING,)).fetchone()
+                stored = row[0] if row else None
+                try:
+                    has_enc = _has_encrypted(conn)
+                except sqlite3.OperationalError:
+                    has_enc = False
+        finally:
+            conn.close()
+    return sekrety.load(stored, allow_create=not stored and not has_enc)[0], stored
+
+
+def _init_secrets(fp, stored):
+    """Zaszyfrowanie sekretów zapisanych jawnie przez starsze wersje (od 1.2.0)."""
     with tx() as c:
-        row = c.execute("SELECT value FROM settings WHERE key=?", (sekrety.FINGERPRINT_SETTING,)).fetchone()
-        stored = row[0] if row else None
-        fp, _created = sekrety.load(stored, allow_create=not stored and not _has_encrypted(c))
         if not stored:
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (sekrety.FINGERPRINT_SETTING, fp))
         changed = 0

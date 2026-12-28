@@ -8,6 +8,7 @@ import json
 import math
 import re
 import secrets
+import shutil
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -22,11 +23,27 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile
 
-from . import access, config, db, files, history as hist, leave, notify, security, services as svc, sessions, totp
+from . import access, config, db, files, history as hist, kopie, leave, notify, security, sekrety, services as svc, sessions, totp
 
 # ======================================================================
 #  START APLIKACJI
 # ======================================================================
+
+
+def _backup_age_alert(s):
+    """Z9: alert dla właścicieli, gdy ostatnia udana kopia jest starsza niż ustawiona liczba dni (raz na dobę)."""
+    last = s.get("backup_last_ok") or ""
+    days = int(s.get("backup_alert_days") or 3)
+    today = date.today().isoformat()
+    if s.get("backup_alert_sent") == today:
+        return
+    try:
+        old = not last or (datetime.now() - datetime.strptime(last, "%Y-%m-%d %H:%M:%S")).days >= days
+    except ValueError:
+        old = True
+    if old and s.get("setup_done") == "1":
+        db.set_setting("backup_alert_sent", today)
+        security.alert("backup_old", f"Ostatnia udana kopia zapasowa: {last or 'brak'}. Sprawdź miejsce na dysku i panel kopii.")
 
 
 def _worker():
@@ -42,7 +59,11 @@ def _worker():
                 if tick % 60 == 0:
                     age = svc.last_auto_backup_age_hours()
                     if age is None or age >= 24:
-                        svc.create_backup("auto")
+                        try:
+                            svc.create_backup("auto")
+                        except Exception as exc:
+                            print("Błąd kopii automatycznej:", exc)
+                    _backup_age_alert(db.get_settings())
                 notify.worker_tick()
                 if s.get("update_check") == "1" and tick % 60 == 5:
                     checked = s.get("update_checked_at") or ""
@@ -85,6 +106,13 @@ class SecurityHeadersMiddleware:
             return
         path = scope.get("path", "")
         static = path.startswith("/static/") or path in ("/sw.js", "/manifest.webmanifest", "/offline")
+        if kopie.maintenance.is_set() and not static:
+            body = "<!doctype html><meta charset=utf-8><title>Przerwa</title><p>Trwa przywracanie kopii zapasowej. Spróbuj za minutę.</p>".encode()
+            await send({"type": "http.response.start", "status": 503,
+                        "headers": [(b"content-type", b"text/html; charset=utf-8"), (b"retry-after", b"30"),
+                                    (b"cache-control", b"no-store")]})
+            await send({"type": "http.response.body", "body": body})
+            return
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
@@ -2326,7 +2354,10 @@ async def templates_reset(request: Request):
 def backups_page(request: Request):
     c = ctx(request)
     c.require_owner()
-    return render(request, "panel/backups.html", c, backups=svc.list_backups(), backup_dir=str(config.BACKUP_DIR))
+    return render(request, "panel/backups.html", c, backups=svc.list_backups(), backup_dir=str(config.BACKUP_DIR),
+                  has_password=kopie.has_password(), key_path=str(sekrety.key_path()), portable=config.PORTABLE,
+                  needs_reauth=time.time() - float(request.session.get("reauth_at") or 0) >= REAUTH_SECONDS,
+                  restore=request.session.get("restore_preview"))
 
 
 @app.post("/panel/kopie")
@@ -2334,9 +2365,112 @@ async def backup_create(request: Request):
     c = ctx(request)
     c.require_owner()
     await form_data(request)
-    p = svc.create_backup("reczna")
+    try:
+        p = svc.create_backup("reczna")
+    except (OSError, kopie.BackupError) as exc:
+        flash(request, f"Nie udało się utworzyć kopii: {exc}", "error")
+        return go("/panel/kopie")
     c.audit("backup", None, "kopia", None, f"Utworzono kopię zapasową {p.name}")
-    flash(request, f"Utworzono kopię {p.name}.")
+    flash(request, f"Utworzono i sprawdzono kopię {p.name}." if p.suffix == ".nzk" else
+          f"Utworzono kopię {p.name}. Uwaga: kopia nie jest zaszyfrowana – ustaw hasło kopii.")
+    return go("/panel/kopie")
+
+
+@app.post("/panel/kopie/haslo")
+async def backup_password(request: Request):
+    c = ctx(request)
+    c.require_owner()
+    form = await form_data(request)
+    err = reauth_error(request, c, form)
+    pw, pw2 = form.get("backup_password") or "", form.get("backup_password2") or ""
+    if not err and form.get("action") == "clear":
+        kopie.clear_password()
+        c.audit("backup", None, "kopia", None, "Wyłączono szyfrowanie kopii hasłem")
+        security.alert("backup", f"{c.user['username']} wyłączył(a) szyfrowanie kopii zapasowych hasłem.")
+        flash(request, "Kopie nie będą szyfrowane. Każda kopia będzie zawierać dane jawnie (bez haseł i tokenów).")
+        return go("/panel/kopie")
+    if not err:
+        problems = security.password_problems(pw)
+        if problems:
+            err = "Hasło kopii nie spełnia wymagań: " + ", ".join(problems) + "."
+        elif pw != pw2:
+            err = "Hasła kopii nie są takie same."
+    if err:
+        flash(request, err, "error")
+        return go("/panel/kopie")
+    kopie.set_password(pw)
+    c.audit("backup", None, "kopia", None, "Ustawiono hasło kopii zapasowych")
+    security.alert("backup", f"{c.user['username']} ustawił(a) nowe hasło kopii zapasowych.")
+    flash(request, "Ustawiono hasło kopii. Zapisz je w bezpiecznym miejscu – bez niego kopii nie da się przywrócić.")
+    return go("/panel/kopie")
+
+
+@app.post("/panel/kopie/ustawienia")
+async def backup_settings(request: Request):
+    c = ctx(request)
+    c.require_owner()
+    form = await form_data(request)
+    before = {k: c.settings.get(k, "") for k in ("backup_dir2", "backup_alert_days")}
+    d2 = (form.get("backup_dir2") or "").strip()[:400]
+    if d2 and not Path(d2).is_absolute():
+        flash(request, "Podaj pełną ścieżkę drugiego folderu (np. D:\\Kopie albo /mnt/usb/kopie).", "error")
+        return go("/panel/kopie")
+    if d2 and Path(d2).resolve() in (config.BACKUP_DIR.resolve(), config.DATA_DIR.resolve()):
+        flash(request, "Drugi folder musi być inny niż folder danych i folder kopii.", "error")
+        return go("/panel/kopie")
+    days = int_or_none(form.get("backup_alert_days"))
+    db.set_setting("backup_dir2", d2)
+    db.set_setting("backup_alert_days", str(days if days and 1 <= days <= 60 else 3))
+    c.audit("settings", None, "ustawienia", None, "Zmieniono ustawienia kopii zapasowych", before,
+            {k: db.get_settings().get(k, "") for k in before})
+    flash(request, "Zapisano ustawienia kopii.")
+    return go("/panel/kopie")
+
+
+@app.post("/panel/kopie/zaszyfruj")
+async def backup_encrypt_old(request: Request):
+    c = ctx(request)
+    c.require_owner()
+    form = await form_data(request)
+    try:
+        p = kopie.encrypt_existing(form.get("name") or "")
+    except (OSError, kopie.BackupError) as exc:
+        flash(request, f"Nie udało się zaszyfrować kopii: {exc}", "error")
+        return go("/panel/kopie")
+    c.audit("backup", None, "kopia", None, f"Zaszyfrowano starą kopię {p.name}")
+    flash(request, f"Zaszyfrowano kopię jako {p.name}. Jawny plik usunięto.")
+    return go("/panel/kopie")
+
+
+@app.post("/panel/kopie/usun")
+async def backup_delete(request: Request):
+    c = ctx(request)
+    c.require_owner()
+    form = await form_data(request)
+    err = reauth_error(request, c, form)
+    if err:
+        flash(request, err, "error")
+        return go("/panel/kopie")
+    p = config.BACKUP_DIR / Path(form.get("name") or "").name
+    if not p.name.startswith("kopia-") or not p.exists():
+        raise HTTPException(404)
+    p.unlink()
+    c.audit("backup", None, "kopia", None, f"Usunięto kopię {p.name}")
+    flash(request, f"Usunięto kopię {p.name}.")
+    return go("/panel/kopie")
+
+
+@app.post("/panel/kopie/potwierdz")
+async def backup_confirm(request: Request):
+    """Z2: potwierdzenie hasłem przed pobraniem kopii (ważne 5 minut)."""
+    c = ctx(request)
+    c.require_owner()
+    form = await form_data(request)
+    err = reauth_error(request, c, form)
+    if err:
+        flash(request, err, "error")
+    else:
+        flash(request, "Potwierdzono. Przez 5 minut możesz pobierać kopie.")
     return go("/panel/kopie")
 
 
@@ -2345,10 +2479,87 @@ def backup_download(request: Request, name: str):
     c = ctx(request)
     c.require_owner()
     p = config.BACKUP_DIR / Path(name).name
-    if not p.exists() or not p.name.startswith("kopia-"):
+    if not p.exists() or not p.name.startswith("kopia-") or p.suffix not in (".zip", ".nzk"):
         raise HTTPException(404)
+    if time.time() - float(request.session.get("reauth_at") or 0) >= REAUTH_SECONDS:
+        flash(request, "Pobranie kopii wymaga potwierdzenia hasłem.", "error")
+        return go("/panel/kopie")
     c.audit("backup_download", None, "kopia", None, f"Pobrano kopię {p.name}")
-    return FileResponse(p, media_type="application/zip", filename=p.name)
+    security.alert("backup", f"{c.user['username']} pobrał(a) kopię zapasową {p.name}.")
+    return FileResponse(p, media_type="application/zip" if p.suffix == ".zip" else "application/octet-stream", filename=p.name)
+
+
+@app.post("/panel/kopie/przywroc", response_class=HTMLResponse)
+async def backup_restore_check(request: Request):
+    """Przywracanie, krok 1: hasło właściciela, sprawdzenie kopii i podgląd zawartości."""
+    c = ctx(request)
+    c.require_owner()
+    form = await form_data(request)
+    err = reauth_error(request, c, form)
+    if err:
+        flash(request, err, "error")
+        return go("/panel/kopie")
+    upload, name = form.get("file"), Path(form.get("name") or "").name
+    src, tmp_upload = None, None
+    try:
+        if isinstance(upload, UploadFile) and upload.filename:
+            tmp_upload = config.TMP_DIR / f".wgrana-{secrets.token_hex(6)}"
+            with open(tmp_upload, "wb") as f:
+                while chunk := await upload.read(1024 * 1024):
+                    f.write(chunk)
+            src = tmp_upload
+        elif name and name.startswith("kopia-") and (config.BACKUP_DIR / name).exists():
+            src = config.BACKUP_DIR / name
+        else:
+            flash(request, "Wybierz plik kopii.", "error")
+            return go("/panel/kopie")
+        work, preview = kopie.open_for_restore(src, form.get("backup_password") or "")
+    except kopie.BackupError as exc:
+        c.audit("backup", None, "kopia", None, f"Odrzucono kopię do przywrócenia: {exc}")
+        return render(request, "panel/backups.html", c, status=400, backups=svc.list_backups(), backup_dir=str(config.BACKUP_DIR),
+                      has_password=kopie.has_password(), key_path=str(sekrety.key_path()), portable=config.PORTABLE,
+                      needs_reauth=False, restore=None, restore_error=str(exc))
+    finally:
+        if tmp_upload:
+            tmp_upload.unlink(missing_ok=True)
+    old = request.session.get("restore_work")
+    if old:
+        shutil.rmtree(config.TMP_DIR / Path(old).name, ignore_errors=True)
+    request.session["restore_work"] = work.name
+    request.session["restore_preview"] = {k: v for k, v in preview.items() if k != "fingerprint"}
+    return go("/panel/kopie#przywracanie")
+
+
+@app.post("/panel/kopie/przywroc/zatwierdz")
+async def backup_restore_apply(request: Request):
+    """Przywracanie, krok 2: kopia obecnego stanu, podmiana, przy błędzie powrót; potem wszyscy logują się od nowa."""
+    c = ctx(request)
+    c.require_owner()
+    form = await form_data(request)
+    work = request.session.pop("restore_work", None)
+    preview = request.session.pop("restore_preview", None)
+    if form.get("action") == "cancel" or not work:
+        if work:
+            shutil.rmtree(config.TMP_DIR / Path(work).name, ignore_errors=True)
+        flash(request, "Anulowano przywracanie.")
+        return go("/panel/kopie")
+    err = reauth_error(request, c, form)
+    if err:
+        shutil.rmtree(config.TMP_DIR / Path(work).name, ignore_errors=True)
+        flash(request, err + " Wybierz kopię ponownie.", "error")
+        return go("/panel/kopie")
+    user = dict(c.user)
+    try:
+        safety = kopie.restore(config.TMP_DIR / Path(work).name)
+    except Exception as exc:  # przywracanie wróciło do stanu sprzed – pokazujemy przyczynę
+        flash(request, f"Nie udało się przywrócić kopii, program wrócił do poprzedniego stanu: {exc}", "error")
+        return go("/panel/kopie")
+    security.audit(user, "backup", None, "kopia", None,
+                   f"Przywrócono kopię zapasową (firma: {preview.get('company', '')}, z dnia {preview.get('created', '?')}). "
+                   f"Kopia stanu sprzed przywrócenia: {safety.name}")
+    security.alert("backup", f"{user['username']} przywrócił(a) kopię zapasową. Wszyscy zostali wylogowani.", mail=True)
+    request.session.clear()  # ta sesja też – żeby jej nie zapisać ponownie po przywróceniu
+    return go("/logowanie")
 
 
 # ---------- Dziennik zdarzeń ----------
