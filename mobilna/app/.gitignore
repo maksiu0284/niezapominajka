@@ -54,3 +54,4 @@ key.properties
 
 # katalog danych testowych (główny .gitignore pomija dane/)
 !/test/dane/
+!/lib/dane/
