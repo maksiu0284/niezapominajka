@@ -783,6 +783,13 @@ def make_http_server(app):
 
 
 # ---------------------------------------------------------------- wiersz poleceń (serwer bez ekranu: sudo niezapominajka-https)
+def _cmd(action: str) -> str:
+    """Polecenie do wpisania: na serwerze z paczki – sudo niezapominajka-https, gdzie indziej – opcja programu."""
+    if os.environ.get("NIEZAPOMINAJKA_POLECENIE") == "niezapominajka-https":
+        return f"sudo niezapominajka-https {action}"
+    return {"napraw": "program z opcją --napraw-https"}.get(action, f"program z opcją --https {action}")
+
+
 SERVER_HINT = ("Panel z innego komputera: ssh -L 8001:localhost:{port} UZYTKOWNIK@ADRES, potem http://localhost:8001/panel/https")
 
 
@@ -858,7 +865,7 @@ def cli_status(qr=True, short=False):
     print(f"HTTPS w sieci lokalnej: {MODES[m]}")
     if m == "off":
         print(f"Program w sieci działa przez zwykłe HTTP: http://{ip}:{config.PORT}")
-        print("Włączenie: sudo niezapominajka-https wlacz   (albo Panel → HTTPS)")
+        print(f"Włączenie: {_cmd('wlacz')}   (albo Panel → HTTPS)")
         if ca_exists():
             print("Urząd z wcześniejszego włączenia jest zachowany – telefony z jego certyfikatem nie wymagają zmian.")
         return 0
@@ -891,7 +898,7 @@ def cli_status(qr=True, short=False):
                 ca_cert, _ = load_ca()
                 reason = needs_renewal(srv, ca_cert, s)
                 if reason:
-                    print(f"Do odnowienia:          {reason} – program zrobi to sam (albo: sudo niezapominajka-https napraw)")
+                    print(f"Do odnowienia:          {reason} – program zrobi to sam (albo: {_cmd('napraw')})")
             except Problem:
                 pass
         except Problem as exc:
@@ -928,7 +935,7 @@ def cli_enable(p=None):
     else:
         if mode(s) == "off" or p != port(s):
             if not port_free(p):
-                print(busy_message(p) + "\nNa serwerze: sudo niezapominajka-https wlacz --port-https INNY_PORT")
+                print(busy_message(p) + f"\nInny port: {_cmd('wlacz')} --port-https INNY_PORT")
                 return 1
     try:
         ca_cert, ca_key = load_ca()

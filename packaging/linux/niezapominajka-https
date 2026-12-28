@@ -28,7 +28,7 @@ HOST="$(val NIEZAPOMINAJKA_HOST)"; HOST="${HOST:-0.0.0.0}"
 run() {
   (cd "$DEST" && umask 0077 && runuser -u niezapominajka -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONIOENCODING=utf-8 \
     PYTHONDONTWRITEBYTECODE=1 NIEZAPOMINAJKA_DANE="$DANE" NIEZAPOMINAJKA_KLUCZ="$KLUCZ" NIEZAPOMINAJKA_PORT="$PORT" \
-    NIEZAPOMINAJKA_HOST="$HOST" TERM="${TERM:-dumb}" COLUMNS="$(tput cols 2>/dev/null || echo 80)" \
+    NIEZAPOMINAJKA_HOST="$HOST" NIEZAPOMINAJKA_POLECENIE=niezapominajka-https TERM="${TERM:-dumb}" COLUMNS="$(tput cols 2>/dev/null || echo 80)" \
     "$DEST/python/bin/python3" -s "$DEST/app/run.py" --https "$@")
 }
 if [ "$cmd" = status ]; then
