@@ -7,8 +7,8 @@ from urllib.parse import quote
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-from . import config, db, history as hist, leave, services as svc
-from .main import (_export_response, app, attachments_for, attachments_linked, ctx, flash, float_or_none, form_data, go, int_or_none,
+from . import access, config, db, history as hist, leave, services as svc
+from .main import (_export_response, app, require_export, attachments_for, attachments_linked, ctx, flash, float_or_none, form_data, go, int_or_none,
                    module_or_404, object_changes, parse_custom, remove_file, render, safe_back, save_attachments, templates)
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -72,17 +72,30 @@ def _balances(c):
 
 
 def _balance(c, employee_id, year, calc=None):
+    """Liczniki urlopu albo None, gdy konto nie ma dostępu do limitów tej osoby (własne widzi zawsze)."""
+    if not c.acc.limits(employee_id):
+        return None
     b = (calc or leave.balances(leave.carry_first(c.settings), employee_id))(employee_id, year)
-    if not c.can("employees", "edit") and c.user["employee_id"] != employee_id:
-        b["other"].pop("zwolnienie", None)
+    for k in list(b["other"]):
+        if c.acc.leave_level(employee_id, k) < access.VIEW:
+            b["other"].pop(k, None)
     return b
+
+
+def _can_edit_leaves(c):
+    return c.acc.sens("leaves") >= access.EDIT or c.acc.sens("sick") >= access.EDIT
+
+
+def _require_leave(c, employee_id, kind):
+    if c.acc.leave_level(employee_id, kind) < access.EDIT:
+        raise HTTPException(403)
 
 
 def employee_card(c, oid, open_terms):
     """Dane dodatkowe karty pracownika."""
     today = date.today()
     year = today.year
-    rows = leave.entries(c.user, c.perms, oid, start=f"{year}-01-01")
+    rows = leave.entries(c.acc, oid, start=f"{year}-01-01")
     limit = (today + timedelta(days=30)).isoformat()
     return {
         "balance": _balance(c, oid, year),
@@ -116,7 +129,7 @@ def leaves_page(request: Request, m: str = ""):
         iso = d.isoformat()
         days.append({"iso": iso, "n": d.day, "wd": leave.WEEKDAYS[d.weekday()], "weekend": d.weekday() >= 5,
                      "holiday": names.get(iso), "today": d == today})
-    entries = leave.entries(c.user, c.perms, start=first.isoformat(), end=last.isoformat())
+    entries = leave.entries(c.acc, start=first.isoformat(), end=last.isoformat())
     cells = {}
     for e in entries:
         for d in e["days"]:
@@ -127,7 +140,8 @@ def leaves_page(request: Request, m: str = ""):
     return render(request, "leaves.html", c, rows=rows, days=days, entries=entries, month=first.strftime("%Y-%m"),
                   month_label=f"{leave.MONTHS[first.month]} {first.year}", year=first.year,
                   prev=prev.strftime("%Y-%m"), next=nxt.strftime("%Y-%m"),
-                  holidays=[d for d in days if d["holiday"]], shown_kinds={e["kind"] for e in entries}, can_edit=c.can("employees", "edit"))
+                  holidays=[d for d in days if d["holiday"]], shown_kinds={e["kind"] for e in entries}, can_edit=_can_edit_leaves(c),
+                  can_limits=c.acc.limits(level=access.EDIT))
 
 
 def _leave_form(request, c, values, errors, original=None, back="/urlopy"):
@@ -137,12 +151,16 @@ def _leave_form(request, c, values, errors, original=None, back="/urlopy"):
     busy, balances = {}, {}
     for r in db.query("SELECT d.employee_id, d.day, l.kind FROM leave_days d JOIN leaves l ON l.id=d.leave_id "
                       "WHERE d.leave_id<>?", (own_id,)):
-        busy.setdefault(r["employee_id"], {})[r["day"]] = config.LEAVE_KINDS.get(r["kind"], {}).get("label", "")
+        # Rodzaj cudzej nieobecności tylko dla osób z dostępem (np. zwolnienie lekarskie) – reszta widzi „zajęte”.
+        label = config.LEAVE_KINDS.get(r["kind"], {}).get("label", "") if c.acc.leave_level(r["employee_id"], r["kind"]) else "inna nieobecność"
+        busy.setdefault(r["employee_id"], {})[r["day"]] = label
     # Lata, dla których formularz pokazuje pozostałe dni (także lata edytowanego wpisu).
     years = {today.year - 1, today.year, today.year + 1} | {int(d[:4]) for d in (original or {}).get("days", [])}
     calc = _balances(c)
     for e in emps:
         balances[e["id"]] = {}
+        if not c.acc.limits(e["id"]):
+            continue
         for y in years:
             b = calc(e["id"], y)
             left, od = b["left"], b["on_demand"] - b["on_demand_used"]
@@ -156,14 +174,17 @@ def _leave_form(request, c, values, errors, original=None, back="/urlopy"):
     span = range(today.year - 2, today.year + 6)
     data = {"busy": busy, "balances": balances, "holidays": {k: v for y in span for k, v in leave.holidays(y).items()},
             "limitKinds": [k for k, v in config.LEAVE_KINDS.items() if v["limit"]], "today": today.isoformat()}
+    kinds = {k: v for k, v in config.LEAVE_KINDS.items()
+             if c.acc.sens("sick" if v.get("restricted") else "leaves") >= access.EDIT or c.is_owner}
     return render(request, "leave_form.html", c, v=values, errors=errors, employees=emps, data=data,
-                  editing=original, back=back)
+                  editing=original, back=back, kinds=kinds)
 
 
 @app.get("/urlopy/nowy", response_class=HTMLResponse)
 def leave_new(request: Request, pracownik: int = 0, dzien: str = "", wroc: str = ""):
     c = ctx(request)
-    c.require("employees", "edit")
+    if not _can_edit_leaves(c):
+        raise HTTPException(403)
     day = _iso(dzien)
     v = {"employee_id": pracownik or None, "kind": "wypoczynkowy", "days": [day] if day else [], "note": "",
          "remind": False, "remind_days": 7, "responsible": pracownik or None}
@@ -173,10 +194,10 @@ def leave_new(request: Request, pracownik: int = 0, dzien: str = "", wroc: str =
 @app.get("/urlopy/{lid}/edycja", response_class=HTMLResponse)
 def leave_edit(request: Request, lid: int, wroc: str = ""):
     c = ctx(request)
-    c.require("employees", "edit")
     r = leave.get(lid)
     if not r:
         raise HTTPException(404)
+    _require_leave(c, r["employee_id"], r["kind"])
     t = db.one("SELECT * FROM terms WHERE id=?", (r["term_id"],)) if r["term_id"] else None
     v = {**r, "remind": bool(t), "remind_days": t["remind_days"] if t and t["remind_days"] is not None else 7,
          "responsible": t["responsible_employee_id"] if t else r["employee_id"]}
@@ -248,13 +269,18 @@ def _sync_leave_term(conn, c, lid, v, old_term):
 
 async def _save_leave(request, lid=None):
     c = ctx(request)
-    c.require("employees", "edit")
+    if not _can_edit_leaves(c):
+        raise HTTPException(403)
     before = leave.get(lid) if lid else None
     if lid and not before:
         raise HTTPException(404)
+    if before:
+        _require_leave(c, before["employee_id"], before["kind"])
     form = await form_data(request)
     back = safe_back(form.get("back"), "/urlopy")
     v, errors, emp = _parse_leave(form)
+    if emp and v["kind"] in config.LEAVE_KINDS:
+        _require_leave(c, v["employee_id"], v["kind"])
     removed = []
     if not errors:
         old_term = db.one("SELECT * FROM terms WHERE id=?", (before["term_id"],)) if before and before["term_id"] else None
@@ -318,11 +344,11 @@ async def leave_update(request: Request, lid: int):
 @app.post("/urlopy/{lid}/usun")
 async def leave_delete(request: Request, lid: int):
     c = ctx(request)
-    c.require("employees", "edit")
     form = await form_data(request)
     r = leave.get(lid)
     if not r:
         raise HTTPException(404)
+    _require_leave(c, r["employee_id"], r["kind"])
     emp = svc.get_object("employees", r["employee_id"])
     with db.tx() as conn:
         names = _drop_term(conn, r["term_id"]) if r["term_id"] else []
@@ -356,7 +382,8 @@ def _limit_rows(c, year):
 @app.get("/urlopy/limity", response_class=HTMLResponse)
 def limits_page(request: Request, rok: int = 0):
     c = ctx(request)
-    c.require("employees", "edit")
+    if not c.acc.limits(level=access.EDIT):
+        raise HTTPException(403)
     year = rok if 2000 <= rok <= 2100 else date.today().year
     return render(request, "leave_limits.html", c, year=year, rows=_limit_rows(c, year), errors=[],
                   carry_first=leave.carry_first(c.settings))
@@ -365,7 +392,8 @@ def limits_page(request: Request, rok: int = 0):
 @app.post("/urlopy/limity")
 async def limits_save(request: Request):
     c = ctx(request)
-    c.require("employees", "edit")
+    if not c.acc.limits(level=access.EDIT):
+        raise HTTPException(403)
     form = await form_data(request)
     year = int_or_none(form.get("year")) or 0
     if not 2000 <= year <= 2100:
@@ -418,10 +446,11 @@ async def limits_save(request: Request):
 def leaves_export(request: Request, fmt: str, rok: int = 0):
     c = ctx(request)
     _leave_access(c)
+    require_export(c)
     if fmt not in ("xlsx", "csv", "ics"):
         raise HTTPException(404)
     year = rok if 2000 <= rok <= 2100 else date.today().year
-    entries = leave.entries(c.user, c.perms, start=f"{year}-01-01", end=f"{year}-12-31")
+    entries = leave.entries(c.acc, start=f"{year}-01-01", end=f"{year}-12-31")
     c.audit("export", "employees", "urlopy", None, f"Eksport urlopów za {year} rok ({fmt}, {len(entries)} wpisów)")
     if fmt == "ics":
         ev = [(e["id"], f"{e['label']} – {e['employee_name']}", a, b) for e in entries for a, b in leave.runs(e["days"])]
@@ -438,6 +467,8 @@ def leaves_export(request: Request, fmt: str, rok: int = 0):
     br, calc = [], _balances(c)
     for e in _visible_employees(c):
         b = _balance(c, e["id"], year, calc)
+        if b is None:
+            continue
         br.append([f"{e['first_name']} {e['last_name']}", b["days"], b["carry"], b["total"], b["used"], b["planned"],
                    b["left"], b["carry_left"], b["on_demand"], b["on_demand_used"], b["on_demand_left"]])
     body = svc.to_xlsx_sheets([(f"Stan {year}", bh, br), ("Wpisy", heads, out)])
@@ -501,6 +532,13 @@ def sub_edit(request: Request, oid: int, sub: str, sid: int):
     return _sub_page(request, c, sub, emp, row)
 
 
+def _license_category(conn):
+    """Rodzaj „uprawnienia” dla przypomnień o ważności – tworzony, gdy go brak (dostęp nadaje się w panelu)."""
+    conn.execute("INSERT OR IGNORE INTO categories(module,name,sort) VALUES('employees',?,99)", (config.LICENSE_TERM_CATEGORY,))
+    return conn.execute("SELECT id FROM categories WHERE module='employees' AND name=?",
+                        (config.LICENSE_TERM_CATEGORY,)).fetchone()["id"]
+
+
 def _sync_license_term(conn, c, row, remind, remind_days):
     if not remind or not row["valid_until"]:
         if row["term_id"]:
@@ -519,7 +557,8 @@ def _sync_license_term(conn, c, row, remind, remind_days):
         conn.execute(f"UPDATE terms SET {', '.join(k + '=?' for k in t)} WHERE id=?", list(t.values()) + [row["term_id"]])
     else:
         t.update(module="employees", object_id=row["employee_id"], responsible_employee_id=row["employee_id"],
-                 category=config.LICENSE_TERM_CATEGORY, status="open", created_by=c.user["id"], created_at=db.now_str())
+                 category=config.LICENSE_TERM_CATEGORY, category_id=_license_category(conn), status="open",
+                 created_by=c.user["id"], created_at=db.now_str())
         tid = conn.execute(f"INSERT INTO terms({','.join(t)}) VALUES({','.join('?' * len(t))})", list(t.values())).lastrowid
         conn.execute("UPDATE employee_licenses SET term_id=? WHERE id=?", (tid, row["id"]))
     return []
@@ -642,11 +681,12 @@ def changes_page(request: Request, module: str, oid: int, strona: int = 1):
     if not obj:
         raise HTTPException(404)
     per = 50
-    total = db.one("SELECT COUNT(*) n FROM audit_log WHERE module=? AND object_id=?", (module, oid))["n"]
+    _, total = object_changes(module, oid, 1, 0, acc=c.acc, with_total=True)
     pages = max(1, (total + per - 1) // per)
     page = min(max(1, strona), pages)
+    rows = object_changes(module, oid, per, (page - 1) * per, acc=c.acc)
     return render(request, "object_changes.html", c, module=module, meta=meta, obj=obj, total=total, page=page, pages=pages,
-                  title=svc.object_display(module, obj), rows=object_changes(module, oid, per, (page - 1) * per))
+                  title=svc.object_display(module, obj), rows=rows)
 
 
 # ======================================================================
@@ -687,8 +727,10 @@ def warn_meter(request, module, row):
 
 
 def _history_rows(c, module, oid, kind="", year="", costs=True):
-    rows = hist.query(module, oid, kind, year)
-    if not costs or not c.can(module, "edit"):
+    """Wpisy historii widoczne dla konta: bez wpisów z ukrytych terminów, koszty tylko z dostępem do kosztów."""
+    hidden = c.acc.hidden_history_terms(module, oid)
+    rows = [r for r in hist.query(module, oid, kind, year) if r["term_id"] not in hidden]
+    if not costs or not c.acc.costs(module):
         for r in rows:
             r["cost"] = None
     return rows
@@ -706,6 +748,7 @@ def history_card(c, module, oid, kind="", year=""):
     for r in rows:
         r["files"] = by_term.get(r["term_id"], []) + by_entry.get(r["id"], [])
     return {"rows": rows, "sum": hist.summary(everything), "total": len(everything), "kind": kind, "year": year,
+            "costs": c.acc.costs(module), "costs_edit": c.acc.costs(module, access.EDIT),
             "kinds": hist.kinds(module, *hist.used_kinds(module, oid)),
             "filtered_cost": sum(r["cost"] or 0 for r in rows)}
 
@@ -724,11 +767,17 @@ def _hist_entry(c, hid, action):
     r = db.one("SELECT * FROM service_history WHERE id=?", (hid,))
     if not r:
         raise HTTPException(404)
-    return r, _hist_object(c, r["module"], r["object_id"], action)
+    obj = _hist_object(c, r["module"], r["object_id"], action)
+    if c.acc.history_level(r) < (access.VIEW if action == "view" else access.EDIT):
+        raise HTTPException(403)
+    return r, obj
 
 
 def _hist_page(request, c, module, obj, v, errors=(), cvalues=None):
+    if not c.acc.costs(module):
+        v = {**v, "cost": None}
     return render(request, "history_form.html", c, module=module, obj=obj, title=svc.object_display(module, obj), v=v,
+                  costs_edit=c.acc.costs(module, access.EDIT),
                   errors=errors, cvalues=cvalues or {}, kind_was=v.get("kind_was"), files=attachments_for(module, history_id=v["id"]) if v.get("id") else [])
 
 
@@ -750,6 +799,8 @@ def history_edit(request: Request, hid: int):
 async def _save_history(request, c, module, obj, before=None):
     form = await form_data(request)
     v, errors = parse_history(form, module, current=before and before["kind"])
+    if not c.acc.costs(module, access.EDIT):  # bez prawa do kosztów koszt zostaje bez zmian
+        v["cost"] = before["cost"] if before else None
     cvals, cf_errors = parse_custom(hist.section(module), form)
     errors += cf_errors
     if errors:
@@ -818,7 +869,8 @@ async def history_delete(request: Request, hid: int):
 def history_print(request: Request, module: str, oid: int, rodzaj: str = "", rok: str = "", koszty: int = 1):
     c = ctx(request)
     obj = _hist_object(c, module, oid, "view")
-    costs = bool(koszty) and c.can(module, "edit")
+    require_export(c)
+    costs = bool(koszty) and c.acc.costs(module)
     rows = _history_rows(c, module, oid, rodzaj, rok, costs)
     return render(request, "history_print.html", c, module=module, meta=config.MODULES[module], obj=obj, rows=rows,
                   title=svc.object_display(module, obj), costs=costs, kind=rodzaj, year=rok,
@@ -830,9 +882,10 @@ def history_print(request: Request, module: str, oid: int, rodzaj: str = "", rok
 def history_export(request: Request, module: str, oid: int, fmt: str, rodzaj: str = "", rok: str = "", koszty: int = 1):
     c = ctx(request)
     obj = _hist_object(c, module, oid, "view")
+    require_export(c)
     if fmt not in ("xlsx", "csv"):
         raise HTTPException(404)
-    costs = bool(koszty) and c.can(module, "edit")
+    costs = bool(koszty) and c.acc.costs(module)
     unit = config.METER[module]
     heads = ["Data", "Rodzaj", f"{unit['label']} ({unit['unit']})", "Co zrobiono / części", "Wykonawca", "Wynik", "Nr faktury"]
     fields = svc.custom_fields(hist.section(module))

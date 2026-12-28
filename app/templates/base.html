@@ -32,6 +32,7 @@
       {% endif %}
       {% if any_add %}<a href="/terminy/nowy" class="{{ 'active' if path == '/terminy/nowy' }}">{{ icon("plus") }}Dodaj termin</a>{% endif %}
       {% if perms and (perms.employees.view or user.employee_id) %}<a href="/urlopy" class="{{ 'active' if path.startswith('/urlopy') }}">{{ icon("sun") }}{{ "Urlopy" if perms.employees.view else "Moje urlopy" }}</a>{% endif %}
+      {% if acc and acc.defects_menu() %}<a href="/zgloszenia" class="{{ 'active' if path.startswith('/zgloszenia') }}">{{ icon("wrench") }}Usterki</a>{% endif %}
       {% if perms %}
       <div class="nav-label">Moduły</div>
       {% for key, m in MODULES.items() if perms[key].view %}

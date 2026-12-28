@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import icon, panel_tabs, errors_box, confirm_delete with context %}
+{% from "macros.html" import icon, panel_tabs, errors_box, confirm_delete, reauth with context %}
 {% set editing = u.id is defined and u.id %}
 {% block title %}{{ "Konto: " ~ u.username if editing else "Nowe konto" }}{% endblock %}
 {% block content %}
@@ -16,7 +16,7 @@
     {% endif %}
     {% if u.totp_enabled and u.id != user.id and not protected %}
     <form method="post" action="/panel/uzytkownicy/{{ u.id }}/2fa-reset" data-confirm="Wyłączyć logowanie dwuetapowe dla {{ u.username }} (np. po zgubieniu telefonu)? Użytkownik zostanie wylogowany." data-confirm-title="Logowanie dwuetapowe" data-confirm-ok="Wyłącz">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon("shield") }}Wyłącz 2FA</button></form>
+      <input type="hidden" name="csrf" value="{{ csrf }}">{{ reauth(True) }}<button class="btn" type="submit">{{ icon("shield") }}Wyłącz 2FA</button></form>
     {% endif %}
     {% if not u.is_primary and u.id != user.id %}{{ confirm_delete("/panel/uzytkownicy/%s/usun"|format(u.id), "Usuń konto", "Usunąć konto „" ~ u.username ~ "”? Wpisy w dzienniku zdarzeń pozostaną.") }}{% endif %}
   </div>{% endif %}
@@ -79,7 +79,39 @@
       </table>
     </div>
     <p class="hint xs muted mt-2">Każde prawo (dodawanie, edycja, usuwanie, powiadamianie) automatycznie włącza podgląd modułu. „Edycja” obejmuje też oznaczanie terminów jako wykonane i dodawanie plików.</p>
+
+    <div class="row mt-4">
+      <label for="copy_from" class="small">Skopiuj uprawnienia z konta:</label>
+      <select id="copy_from" data-copy-perms="{{ '/panel/uzytkownicy/%s'|format(u.id) if editing else '/panel/uzytkownicy/nowy' }}">
+        <option value="">— wybierz —</option>{% for o in copy_users %}<option value="{{ o.id }}" {{ 'selected' if template_uid == o.id }}>{{ o.username }}{% if o.full_name %} ({{ o.full_name }}){% endif %}</option>{% endfor %}
+      </select>
+      {% if template_uid %}<span class="xs muted">Wczytano uprawnienia wzorca – zapisz, aby je nadać.</span>{% endif %}
+    </div>
+
+    <div class="fieldset-title mt-4">{{ icon("tag") }}Dostęp do rodzajów terminów</div>
+    <p class="hint xs muted">Moduł musi mieć podgląd. „Brak” ukrywa rodzaj wszędzie – także gdy pracownik tego konta jest osobą odpowiedzialną. Nowy rodzaj sprawy i nowe konto zaczynają bez dostępu. Własne terminy (np. badania) są zawsze widoczne.</p>
+    {% if responsible_cats %}<div class="notice">{{ icon("alert") }}<span class="grow">Pracownik tego konta jest osobą odpowiedzialną za rodzaje bez dostępu: {% for r in responsible_cats %}<strong>{{ r.name }}</strong>{{ ", " if not loop.last }}{% endfor %}. Nie zobaczy tych terminów ani przypomnień, dopóki nie nadasz podglądu.</span></div>{% endif %}
+    {% for m, meta in MODULES.items() if cats_by_module[m] %}
+    <div class="perm-cats m-{{ m }}" data-cat-box>
+      <div class="row between"><span class="mtag">{{ meta.label }}</span>
+        <span class="row"><button class="btn btn-sm btn-ghost" type="button" data-cat-all="2">Wszystko: edycja</button><button class="btn btn-sm btn-ghost" type="button" data-cat-all="1">Wszystko: podgląd</button><button class="btn btn-sm btn-ghost" type="button" data-cat-all="0">Nic</button></span></div>
+      <div class="table-wrap"><table class="table perm-levels"><tbody>
+      {% for k in cats_by_module[m] %}<tr><td>{{ k.name }}</td><td>
+        {% for v, l in ((0, "Brak"), (1, "Podgląd"), (2, "Edycja")) %}<label class="check inline"><input type="radio" name="c_{{ k.id }}" value="{{ v }}" {{ 'checked' if (ucats.get(k.id) or 0) == v }}> {{ l }}</label>{% endfor %}
+      </td></tr>{% endfor %}
+      </tbody></table></div>
+    </div>
+    {% endfor %}
+
+    <div class="fieldset-title mt-4">{{ icon("lock") }}Dane wrażliwe i eksport</div>
+    <div class="table-wrap"><table class="table perm-levels"><tbody>
+    {% for key, (mod, label, with_view) in SENSITIVE.items() %}<tr><td>{% if mod %}<span class="mtag">{{ MODULES[mod].label }}</span> {% endif %}{{ label }}</td><td>
+      {% for v, l in (((0, "Brak"), (1, "Podgląd"), (2, "Edycja")) if with_view else ((0, "Nie"), (2, "Tak"))) %}<label class="check inline"><input type="radio" name="s_{{ key }}" value="{{ v }}" {{ 'checked' if (usens.get(key) or 0) == v }}> {{ l }}</label>{% endfor %}
+    </td></tr>{% endfor %}
+    </tbody></table></div>
+    <p class="hint xs muted mt-2">Własne urlopy, zwolnienia i limit pracownik widzi zawsze. Opiekun pojazdu lub maszyny zawsze może zgłosić usterkę i widzi uproszczoną kartę (bez polis i kosztów).</p>
   </fieldset>
+  {{ reauth() }}
 
   <div class="form-actions"><a class="btn" href="/panel/uzytkownicy">Anuluj</a><span class="spacer"></span>
     <button class="btn btn-primary" type="submit">{{ icon("check") }}{{ "Zapisz" if editing else "Utwórz konto" }}</button></div>

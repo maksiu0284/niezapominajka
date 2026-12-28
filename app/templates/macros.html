@@ -83,10 +83,10 @@
       <div class="left">{{ t.left_label }}</div>
     </div>
     <div class="acts no-print">
-      {% if t.status == "open" and perms[t.module].notify %}
+      {% if t.status == "open" and perms[t.module].notify and (not acc or acc.term_level(t) >= 1) %}
       <button type="button" class="btn btn-sm btn-icon btn-sms" data-notify="{{ t.id }}" title="Powiadom SMS / e-mail" aria-label="Powiadom">{{ icon("sms") }}</button>
       {% endif %}
-      {% if t.status == "open" and perms[t.module].edit %}
+      {% if t.status == "open" and (acc.term_level(t) >= 2 if acc else perms[t.module].edit) %}
       <a class="btn btn-sm btn-icon btn-done" href="/terminy/{{ t.id }}/wykonane" title="Oznacz jako wykonane" aria-label="Wykonane">{{ icon("check") }}</a>
       {% endif %}
     </div>
@@ -193,8 +193,8 @@
   <textarea name="h_description" id="h_description" rows="3">{{ v.description or "" }}</textarea></div>
 <div class="field"><label for="h_contractor">Wykonawca</label>
   <input type="text" name="h_contractor" id="h_contractor" value="{{ v.contractor or '' }}"></div>
-<div class="field"><label for="h_cost">Koszt (zł)</label>
-  <input type="text" inputmode="decimal" name="h_cost" id="h_cost" value="{{ v.cost|cost_input if v.cost is defined else '' }}" autocomplete="off"></div>
+{% if not acc or acc.costs(module, 2) %}<div class="field"><label for="h_cost">Koszt (zł)</label>
+  <input type="text" inputmode="decimal" name="h_cost" id="h_cost" value="{{ v.cost|cost_input if v.cost is defined else '' }}" autocomplete="off"></div>{% endif %}
 <div class="field"><label for="h_invoice">Nr faktury</label>
   <input type="text" name="h_invoice" id="h_invoice" value="{{ v.invoice or '' }}"></div>
 <div class="field"><label for="h_result">Wynik</label>
@@ -218,4 +218,21 @@
   <a href="{{ href }}" class="{{ 'active' if active == key }}">{{ label }}</a>
   {% endfor %}
 </nav>
+{% endmacro %}
+
+{# Z2: ponowne potwierdzenie hasłem (i kodem 2FA) przed ważną zmianą. Pokazywane, gdy minęło 5 minut od ostatniego. #}
+{% macro reauth(inline=False) %}
+{% if needs_reauth is not defined or needs_reauth %}
+{% if inline %}<input type="password" name="confirm_password" autocomplete="current-password" required placeholder="Twoje hasło" aria-label="Twoje hasło (potwierdzenie)" class="input-sm">
+{% if user.totp_enabled and settings.twofa_enabled == "1" %}<input name="confirm_code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Kod 2FA" aria-label="Kod 2FA" class="input-sm">{% endif %}
+{% else %}
+<div class="reauth card card-pad mt-2">
+  <p class="small">{{ icon("lock") }} Ta zmiana wymaga potwierdzenia Twoim hasłem{% if user.totp_enabled and settings.twofa_enabled == "1" %} i kodem z aplikacji{% endif %}. Przez 5 minut po potwierdzeniu nie trzeba go podawać ponownie.</p>
+  <div class="form-grid">
+    <div class="field"><label for="confirm_password">Twoje hasło</label><input type="password" name="confirm_password" id="confirm_password" autocomplete="current-password"></div>
+    {% if user.totp_enabled and settings.twofa_enabled == "1" %}<div class="field"><label for="confirm_code">Kod z aplikacji</label><input name="confirm_code" id="confirm_code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></div>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% endif %}
 {% endmacro %}

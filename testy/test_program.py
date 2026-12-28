@@ -1,4 +1,5 @@
 """Pełny przebieg: aktualizacja bazy 1.0.2, urlopy, karty, historia serwisowa, eksport, uprawnienia."""
+from app.db import SCHEMA_VERSION as db_wersja
 import datetime as dt
 import io
 import os
@@ -24,7 +25,7 @@ def test_calosc(tmp_path):
         q = srv.q
         T = dt.date.today()
         Y = T.year
-        ok("user_version",q("pragma user_version")[0][0]==112)
+        ok("user_version",q("pragma user_version")[0][0]==db_wersja)
         ok("migracja historii",[r[:3] for r in q("select term_id,kind,cost from service_history")]==[(1,"przeglad",149.0)])
         k=list((srv.dane / "kopie").glob(f"*przed-{WERSJA}*")); ok("kopia przed",len(k)==1)
         z=zipfile.ZipFile(k[0]); (tmp_path / "k.db").write_bytes(z.read([n for n in z.namelist() if n.endswith(".db")][0]))
@@ -90,9 +91,10 @@ def test_calosc(tmp_path):
         c.get("/eksport/kalendarz.ics"); c.get("/eksport/terminy.xlsx")
         # konta
         def user(n,emp="",**perms):
-            c.get("/panel/uzytkownicy/nowy"); c.post("/panel/uzytkownicy/nowy",{"username":n,"full_name":n,"role":"user","employee_id":emp,"password":PW,"active":1,"notify_channel":"none",**{x:1 for x in perms}}); 
+            c.get("/panel/uzytkownicy/nowy"); c.post("/panel/uzytkownicy/nowy",{"username":n,"full_name":n,"role":"user","employee_id":emp,"password":PW,"active":1,"notify_channel":"none","confirm_password":PW,**{x:(2 if x.startswith("s_") else 1) for x in perms}}); 
             q("update users set must_change_password=0"); return Klient(srv, n)
-        v=user("podglad",p_employees_view=1,p_vehicles_view=1); e=user("ewa",2); j=user("jan",1); o=user("obcy")
+        # od 1.2.0 eksport i wydruki to osobna zgoda (s_export)
+        v=user("podglad",p_employees_view=1,p_vehicles_view=1,s_export=1); e=user("ewa",2,s_export=1); j=user("jan",1,s_export=1); o=user("obcy")
         t=v.get("/m/employees/1").text; ok("podgląd: bez L4","tajneL4" not in t and "Zwolnienie" not in t); ok("podgląd: bez historii zmian","Historia zmian" not in t)
         ok("podgląd: bez poufnych","PoufneXYZ" not in v.get("/m/employees/2").text)
         t=v.get("/m/vehicles/1").text; ok("podgląd: bez kosztów","300,00" not in t); ok("druk podgląd","300,00" not in v.get("/m/vehicles/1/historia/druk?koszty=1").text)

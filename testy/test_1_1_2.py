@@ -1,4 +1,5 @@
 """Zmiany z wersji 1.1.2: poprawki z listy błędów i audytu."""
+from app.db import SCHEMA_VERSION as db_wersja
 import datetime as dt
 import io
 import os
@@ -43,7 +44,7 @@ def test_starsza_baza_bez_polskiej_konsoli(tmp_path):
     r = subprocess.run([sys.executable, "-c", kod], cwd=ROOT, capture_output=True,
                        env={**os.environ, "PYTHONIOENCODING": "cp1252", "NIEZAPOMINAJKA_DANE": str(dane)})
     assert r.returncode == 0, r.stderr
-    assert sqlite3.connect(dane / "niezapominajka.db").execute("pragma user_version").fetchone() == (112,)
+    assert sqlite3.connect(dane / "niezapominajka.db").execute("pragma user_version").fetchone() == (db_wersja,)
 
 
 def test_baza_z_nowszej_wersji(tmp_path):

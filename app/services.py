@@ -175,40 +175,16 @@ def own_employee_filter(user):
     return None, []
 
 
-def visible_terms_sql(user, perms):
-    """Zwraca (warunek, parametry) dla terminów widocznych dla użytkownika."""
-    mods = [m for m in config.MODULES if perms[m]["view"]]
-    parts, params = [], []
-    if mods:
-        parts.append("module IN (%s)" % ",".join("?" * len(mods)))
-        params += mods
-    own, own_p = own_employee_filter(user)
-    if own:
-        parts.append(own)
-        params += own_p
-    if not parts:
-        return "0", []
-    return "(" + " OR ".join(parts) + ")", params
-
-
-def can_see_term(user, perms, term):
-    if perms[term["module"]]["view"]:
-        return True
-    eid = user.get("employee_id")
-    if eid and (
-        (term["module"] == "employees" and term["object_id"] == eid)
-        or term.get("responsible_employee_id") == eid
-    ):
-        return True
-    return False
-
-
-def default_responsible(module, object_id):
+def default_responsible(module, object_id, category_id=None, conn=None):
+    """Osoba odpowiedzialna dla nowego terminu (od 1.2.0): ustawiona przy rodzaju sprawy (Panel → Rodzaje spraw).
+    W module Pracownicy, gdy rodzaj jej nie ma – sam pracownik. Opiekun pojazdu/maszyny nie jest już wpisywany."""
+    if category_id:
+        sql, params = "SELECT responsible_employee_id FROM categories WHERE id=?", (category_id,)
+        row = conn.execute(sql, params).fetchone() if conn else db.one(sql, params)
+        if row and row["responsible_employee_id"]:
+            return row["responsible_employee_id"]
     if module == "employees":
         return object_id
-    if module in ("vehicles", "machines") and object_id:
-        obj = get_object(module, object_id)
-        return obj.get("responsible_employee_id") if obj else None
     return None
 
 

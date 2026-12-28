@@ -10,8 +10,8 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from starlette.datastructures import UploadFile
 
-from . import config, db, importer, leave, notify, security, services as svc, sessions, totp
-from .main import _filtered_terms, app, ctx, templates, flash, form_data, go, int_or_none, load_user, owner_exists, render
+from . import access, config, db, importer, leave, notify, security, services as svc, sessions, totp
+from .main import _filtered_terms, app, ctx, reauth_error, require_export, templates, flash, form_data, go, int_or_none, load_user, owner_exists, render
 
 
 templates.env.globals["public_base"] = lambda: notify.base_url(db.get_settings())
@@ -133,16 +133,21 @@ async def twofa_reconfigure(request: Request):
 async def twofa_reset_user(request: Request, uid: int):
     c = ctx(request)
     c.require_owner()
-    await form_data(request)
+    form = await form_data(request)
     u = db.one("SELECT * FROM users WHERE id=?", (uid,))
     if not u:
         raise HTTPException(404)
+    err = reauth_error(request, c, form)
+    if err:
+        flash(request, err, "error")
+        return go(f"/panel/uzytkownicy/{uid}")
     if u["is_primary"] and u["id"] != c.user["id"]:
         flash(request, "Logowanie dwuetapowe głównego właściciela może zmienić tylko on sam (albo kodem odzyskiwania).", "error")
         return go(f"/panel/uzytkownicy/{uid}")
     db.execute("UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last=NULL, session_version=session_version+1 WHERE id=?", (uid,))
     sessions.delete_user_sessions(uid)
     c.audit("twofa", None, "konto", uid, f"Wyłączono logowanie dwuetapowe dla {u['username']} (np. zgubiony telefon)")
+    security.alert("2fa", f"{c.user['username']} wyłączył(a) logowanie dwuetapowe konta {u['username']}.", uid)
     flash(request, f"Wyłączono logowanie dwuetapowe dla {u['username']}. Przy następnym logowaniu skonfiguruje je od nowa.")
     return go(f"/panel/uzytkownicy/{uid}")
 
@@ -151,9 +156,8 @@ async def twofa_reset_user(request: Request, uid: int):
 #  KALENDARZ (.ics)
 # ======================================================================
 
-def _calendar_terms(user):
-    perms = security.load_permissions(user)
-    where, params = svc.visible_terms_sql(user, perms)
+def _calendar_terms(acc):
+    where, params = acc.terms_sql()
     s = db.get_settings()
     return svc.enrich_terms(db.query(f"SELECT * FROM terms WHERE status='open' AND {where} ORDER BY due_date", params), s), s
 
@@ -171,8 +175,9 @@ def calendar_feed(token: str):
     user = db.one("SELECT * FROM users WHERE calendar_token=? AND active=1", (token,))
     if not user:
         raise HTTPException(404)
-    terms, s = _calendar_terms(user)
-    leaves = leave.ics_events(user, security.load_permissions(user))
+    acc = access.Access(user)
+    terms, s = _calendar_terms(acc)
+    leaves = leave.ics_events(acc)
     return Response(svc.terms_to_ics(_without_leave_terms(terms), s, notify.base_url(s), leaves), media_type="text/calendar; charset=utf-8",
                     headers={"Cache-Control": "no-cache"})
 
@@ -180,6 +185,7 @@ def calendar_feed(token: str):
 @app.get("/eksport/kalendarz.ics")
 def calendar_download(request: Request, widok: str = "all", modul: str = "", q: str = "", moje: int = 0):
     c = ctx(request)
+    require_export(c)
     module = modul if modul in config.MODULES else None
     terms = [t for t in _filtered_terms(c, module, widok if widok != "done" else "all", q.strip(), bool(moje))
              if t["status"] == "open"]

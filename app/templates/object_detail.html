@@ -31,7 +31,7 @@
 <div class="stats">
   <div class="stat stat-overdue"><span class="n">{{ extra.sum_overdue }}</span><span class="l">Po terminie</span></div>
   <div class="stat stat-soon"><span class="n">{{ extra.sum_30 }}</span><span class="l">Terminy w ciągu 30 dni</span></div>
-  <a class="stat stat-leave" href="#urlopy"><span class="n">{{ extra.balance.left if extra.balance.is_set or extra.balance.total else "—" }}</span><span class="l">Pozostało dni urlopu</span></a>
+  <a class="stat stat-leave" href="#urlopy"><span class="n">{{ extra.balance.left if extra.balance and (extra.balance.is_set or extra.balance.total) else "—" }}</span><span class="l">Pozostało dni urlopu</span></a>
 </div>
 {% endif %}
 
@@ -49,6 +49,7 @@
 
     {% if module == "employees" %}{% include "parts/employee_leave.html" %}{% endif %}
     {% if extra.history %}{% include "parts/history.html" %}{% endif %}
+    {% if module in HISTORY_MODULES %}{% include "parts/defects.html" %}{% endif %}
     {% if module == "employees" %}{% include "parts/employee_subs.html" %}{% endif %}
 
     {% if done_terms %}

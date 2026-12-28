@@ -6,7 +6,7 @@
 {% set qs = "rodzaj=" ~ (kind|urlencode) ~ "&rok=" ~ (year|urlencode) %}
 <div class="crumbs no-print"><a href="{{ card }}#historia">{{ title }}</a></div>
 <div class="page-head"><div><h1>Historia serwisowa</h1><p class="sub">{{ title }}{% if obj.brand_model %} · {{ obj.brand_model }}{% endif %}{% if obj.vin %} · VIN {{ obj.vin }}{% endif %}{% if kind_label %} · {{ kind_label }}{% endif %}{% if year %} · {{ year }}{% endif %}</p><p class="small muted">{{ settings.company_name }} · stan na {{ today|d }}</p></div>
-  <div class="page-actions">{% if perms[module].edit %}<a class="btn" href="?{{ qs }}&koszty={{ 0 if costs else 1 }}">{{ "Ukryj koszty" if costs else "Pokaż koszty" }}</a>{% endif %}
+  <div class="page-actions">{% if acc.costs(module) %}<a class="btn" href="?{{ qs }}&koszty={{ 0 if costs else 1 }}">{{ "Ukryj koszty" if costs else "Pokaż koszty" }}</a>{% endif %}
     <a class="btn" href="/eksport/historia/{{ module }}/{{ obj.id }}.xlsx?{{ qs }}&koszty={{ 1 if costs else 0 }}">{{ icon("download") }}Excel</a>
     <button class="btn btn-primary" type="button" data-action="print">{{ icon("printer") }}Drukuj</button></div></div>
 <div class="card table-wrap"><table class="table">

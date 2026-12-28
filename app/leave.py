@@ -90,25 +90,15 @@ def describe(days):
 
 # ---------- WPISY ----------
 
-def can_see(user, perms, employee_id):
-    return perms["employees"]["view"] or bool(user.get("employee_id")) and user["employee_id"] == employee_id
-
-
-def _hidden_kinds(user, perms, employee_id):
-    """Zwolnienia lekarskie widzi osoba z prawem edycji oraz sam pracownik."""
-    if perms["employees"]["edit"] or user.get("employee_id") == employee_id:
-        return set()
-    return {k for k, v in config.LEAVE_KINDS.items() if v.get("restricted")}
-
-
-def entries(user, perms, employee_id=None, start=None, end=None):
-    """Wpisy widoczne dla użytkownika. Każdy ma pole days (dni z zakresu start–end)."""
+def entries(acc, employee_id=None, start=None, end=None):
+    """Wpisy widoczne dla konta (access.Access). Każdy ma pole days (dni z zakresu start–end).
+    Urlopy innych osób i zwolnienia lekarskie innych osób mają osobne ustawienia dostępu (od 1.2.0)."""
     sql = ("SELECT l.*, d.day, e.first_name, e.last_name FROM leave_days d JOIN leaves l ON l.id=d.leave_id "
            "JOIN employees e ON e.id=l.employee_id WHERE 1=1")
     params = []
-    if not perms["employees"]["view"]:
+    if not acc.owner and not acc.module("employees", "view"):
         sql += " AND l.employee_id=?"
-        params.append(user.get("employee_id") or 0)
+        params.append(acc.eid or 0)
     if employee_id:
         sql += " AND l.employee_id=?"
         params.append(employee_id)
@@ -121,7 +111,7 @@ def entries(user, perms, employee_id=None, start=None, end=None):
     today = date.today().isoformat()
     out = {}
     for r in db.query(sql + " ORDER BY d.day", params):
-        if r["kind"] in _hidden_kinds(user, perms, r["employee_id"]):
+        if acc.leave_level(r["employee_id"], r["kind"]) < 1:
             continue
         day = r.pop("day")
         x = out.setdefault(r["id"], {**r, "days": [], "planned": False,
@@ -132,6 +122,7 @@ def entries(user, perms, employee_id=None, start=None, end=None):
     for x in out.values():
         x["label"] = x["meta"]["label"]
         x["when"] = describe(x["days"])
+        x["can_edit"] = acc.leave_level(x["employee_id"], x["kind"]) >= 2
     return sorted(out.values(), key=lambda x: x["days"][0])
 
 
@@ -218,11 +209,11 @@ def close_past_terms():
                (db.now_str(), date.today().isoformat()))
 
 
-def ics_events(user, perms, year_from=None):
+def ics_events(acc, year_from=None):
     """Okresy urlopów do kalendarza telefonu (bieżący i przyszłe lata)."""
     start = f"{year_from or date.today().year}-01-01"
     out = []
-    for x in entries(user, perms, start=start):
+    for x in entries(acc, start=start):
         for a, b in runs(x["days"]):
             out.append((x["id"], f"{x['label']} – {x['employee_name']}", a, b))
     return out

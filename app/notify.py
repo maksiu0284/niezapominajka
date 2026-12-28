@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
-from . import config, db, leave, security, services as svc
+from . import access, config, db, leave, security, services as svc
 
 _lock = threading.Lock()
 
@@ -224,6 +224,13 @@ def _mark(term_id, recipient, channel, stage):
                (term_id, recipient, channel, stage, db.now_str()))
 
 
+def _responsible_may_see(emp, term, accounts):
+    users = accounts.get(emp["id"])
+    if not users:
+        return True
+    return any(u["active"] and access.Access(u).term_level(term) >= access.VIEW for u in users)
+
+
 def run_daily(trigger="auto", user=None):
     """Wysyła powiadomienia. Zwraca słownik z liczbą wysłanych i błędów."""
     if not _lock.acquire(blocking=False):
@@ -258,6 +265,12 @@ def _run(trigger, user):
             stats["errors"] += 1
             return False
 
+    # Od 1.2.0 odpowiedzialność nie daje dostępu: osoba z kontem dostaje przypomnienie tylko o terminie,
+    # który może zobaczyć w programie (albo o własnym). Osoba bez konta – jak dotąd (wybrał ją właściciel).
+    accounts = {}
+    for u in db.query("SELECT * FROM users WHERE employee_id IS NOT NULL"):
+        accounts.setdefault(u["employee_id"], []).append(u)
+
     # 1) osoby odpowiedzialne
     for t in open_terms:
         stage = t["status_key"]
@@ -265,6 +278,8 @@ def _run(trigger, user):
             continue
         emp = t.get("responsible")
         if not emp or emp.get("notify_channel", "none") == "none":
+            continue
+        if not _responsible_may_see(emp, t, accounts):
             continue
         name = f"{emp['first_name']} {emp['last_name']}"
         rec_key = f"emp:{emp['id']}"
@@ -289,8 +304,7 @@ def _run(trigger, user):
             db.execute("INSERT OR IGNORE INTO digest_sent(user_id,channel,day,address) VALUES(?,?,?,?)", key)
 
     for u in db.query("SELECT * FROM users WHERE active=1 AND notify_channel!='none'"):
-        perms = security.load_permissions(u)
-        where, params = svc.visible_terms_sql(u, perms)
+        where, params = access.Access(u).terms_sql()
         terms = svc.enrich_terms(db.query(f"SELECT * FROM terms WHERE status='open' AND {where} ORDER BY due_date", params), s)
         terms = [t for t in terms if t["status_key"] in ("overdue", "urgent", "soon")]
         if not terms and s.get("notify_digest_empty") != "1":

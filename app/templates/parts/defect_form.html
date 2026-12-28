@@ -1,0 +1,11 @@
+{# Formularz zgłoszenia usterki: opis, licznik i zdjęcie. Wymaga: module, obj, meter. #}
+<form method="post" action="/m/{{ module }}/{{ obj.id }}/usterka" enctype="multipart/form-data" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="field"><label for="d_desc_{{ obj.id }}">Co się dzieje?</label>
+    <textarea name="description" id="d_desc_{{ obj.id }}" rows="3" maxlength="2000" required placeholder="Np. stuki z przodu przy hamowaniu"></textarea></div>
+  <div class="field"><label for="d_meter_{{ obj.id }}">{{ meter.label }} ({{ meter.unit }})</label>
+    <input name="meter" id="d_meter_{{ obj.id }}" inputmode="numeric" pattern="[0-9 ]*" maxlength="12"></div>
+  <div class="field"><label for="d_photo_{{ obj.id }}">Zdjęcie (opcjonalnie)</label>
+    <input type="file" name="photo" id="d_photo_{{ obj.id }}" accept="image/*" capture="environment"></div>
+  <button class="btn btn-primary" type="submit">{{ icon("alert") }}Wyślij zgłoszenie</button>
+</form>

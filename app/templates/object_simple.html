@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, count with context %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="page-head m-{{ module }}">
+  <div class="hero">
+    <div class="ph">{{ icon(meta.icon) }}</div>
+    <div><h1>{{ title }}</h1><p class="sub">{{ meta.single }} · widok uproszczony</p></div>
+  </div>
+</div>
+<div class="layout-2">
+  <div class="stack">
+    <div class="card card-pad">
+      <dl class="facts">{% for f in fields if obj[f.name] %}<div class="fact"><dt>{{ f.label }}</dt><dd>{{ obj[f.name] }}</dd></div>{% endfor %}</dl>
+    </div>
+    <section class="section" id="usterki">
+      <div class="section-head"><h2>Twoje zgłoszenia{{ count(reports|length) }}</h2></div>
+      {% if reports %}
+      <div class="card table-wrap"><table class="table resp">
+        <thead><tr><th>Zgłoszono</th><th>Opis</th><th>Status</th></tr></thead>
+        <tbody>{% for r in reports %}<tr><td data-l="Zgłoszono">{{ r.created_at[:10]|d }}</td>
+          <td data-l="Opis"><a href="/zgloszenia/{{ r.id }}">{{ r.description|truncate(80) }}</a></td>
+          <td data-l="Status"><span class="pill dstat-{{ r.status }}">{{ r.status_label }}</span></td></tr>{% endfor %}</tbody></table></div>
+      {% else %}<div class="card card-pad"><p class="small muted">Nie masz jeszcze zgłoszeń dla tej karty.</p></div>{% endif %}
+    </section>
+  </div>
+  <aside class="stack">
+    {% if can_report %}<div class="card card-pad stack"><h2>{{ icon("alert") }} Zgłoś usterkę</h2>{% include "parts/defect_form.html" %}</div>{% endif %}
+  </aside>
+</div>
+{% endblock %}

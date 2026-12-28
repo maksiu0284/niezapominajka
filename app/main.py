@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile
 
-from . import config, db, files, history as hist, leave, notify, security, services as svc, sessions, totp
+from . import access, config, db, files, history as hist, leave, notify, security, services as svc, sessions, totp
 
 # ======================================================================
 #  START APLIKACJI
@@ -188,6 +188,7 @@ class Ctx:
         self.user = user
         self.perms = perms
         self.settings = settings
+        self.acc = access.Access(user, perms)  # jedna funkcja decydująca o dostępie
 
     @property
     def is_owner(self):
@@ -238,7 +239,7 @@ def ctx(request, allow_password_change=False):
     if (settings.get("twofa_enabled") == "1" and user["role"] == "owner" and not user["totp_enabled"]
             and not allow_password_change and not request.url.path.startswith("/profil/2fa")):
         raise Redirect("/profil/2fa?wymagane=1")
-    return Ctx(request, user, security.load_permissions(user), settings)
+    return Ctx(request, user, access.load_module_perms(user), settings)
 
 
 async def form_data(request):
@@ -256,6 +257,7 @@ def render(request, name, c=None, status=200, **kw):
         "user": c.user if c else None,
         "perms": c.perms if c else None,
         "is_owner": c.is_owner if c else False,
+        "acc": c.acc if c else None,
         "settings": c.settings if c else db.get_settings(),
         "flashes": flashes,
         "csrf": security.csrf_token(request.session),
@@ -274,6 +276,31 @@ def module_or_404(module):
     if module not in config.MODULES:
         raise HTTPException(404)
     return config.MODULES[module]
+
+
+REAUTH_SECONDS = 300
+
+
+def reauth_error(request, c, form):
+    """Z2: ponowne potwierdzenie hasłem (i kodem 2FA, gdy włączone) przed ważną zmianą.
+    Po udanym potwierdzeniu przez 5 minut kolejne ważne zmiany nie wymagają hasła. Zwraca opis błędu albo None."""
+    now = time.time()
+    if now - float(request.session.get("reauth_at") or 0) < REAUTH_SECONDS:
+        return None
+    pw = form.get("confirm_password") or ""
+    if not pw:
+        return "Potwierdź tę zmianę swoim hasłem."
+    user = db.one("SELECT * FROM users WHERE id=?", (c.user["id"],))
+    if not security.verify_password(pw, user["password_hash"]):
+        security.throttle_fail(f"u:{user['username'].lower()}")
+        return "Nieprawidłowe hasło potwierdzające."
+    if user["totp_enabled"] and user["totp_secret"] and c.settings.get("twofa_enabled") == "1":
+        counter = totp.verify(db.reveal("totp_secret", user["totp_secret"]), form.get("confirm_code") or "", user["totp_last"])
+        if counter is None:
+            return "Podaj aktualny kod z aplikacji uwierzytelniającej."
+        db.execute("UPDATE users SET totp_last=? WHERE id=?", (counter, user["id"]))
+    request.session["reauth_at"] = now
+    return None
 
 
 def int_or_none(value):
@@ -355,7 +382,7 @@ def attachments_for(module, object_id=None, term_id=None, history_id=None):
         rows = db.query("SELECT * FROM attachments WHERE term_id=? ORDER BY uploaded_at DESC", (term_id,))
     else:
         rows = db.query(
-            "SELECT * FROM attachments WHERE module=? AND object_id=? AND term_id IS NULL AND history_id IS NULL "
+            "SELECT * FROM attachments WHERE module=? AND object_id=? AND term_id IS NULL AND history_id IS NULL AND defect_id IS NULL "
             "ORDER BY uploaded_at DESC",
             (module, object_id),
         )
@@ -834,7 +861,7 @@ async def profile_new_code(request: Request):
 # ======================================================================
 
 def _filtered_terms(c, module=None, view="todo", q="", mine=False, object_id=None, maps=None):
-    where, params = svc.visible_terms_sql(c.user, c.perms)
+    where, params = c.acc.terms_sql()
     sql = f"SELECT * FROM terms WHERE {where}"
     if module:
         sql += " AND module=?"
@@ -881,7 +908,8 @@ def dashboard(request: Request, widok: str = "todo", modul: str = "", q: str = "
     visible_modules = [m for m in config.MODULES if c.can(m, "view")]
     return render(request, "dashboard.html", c, terms=terms, counts=counts, view=widok, module=module,
                   q=q, mine=bool(moje), mine_count=mine_count, no_code=no_code,
-                  visible_modules=visible_modules)
+                  visible_modules=visible_modules, defects_new=defects.pending_count(c),
+                  my_cards=[(m, o) for m, o in c.acc.reportable() if c.acc.caretaker_of(m, o)])
 
 
 # ======================================================================
@@ -897,7 +925,9 @@ def module_list(request: Request, module: str, q: str = "", widok: str = "all"):
         terms = _filtered_terms(c, module, widok if widok in ("all", "todo", "done", "overdue") else "all", q.strip())
         return render(request, "company_list.html", c, module=module, meta=meta, terms=terms, q=q, view=widok)
     objects = svc.all_objects(module)
-    terms = svc.enrich_terms(db.query("SELECT * FROM terms WHERE module=? AND status='open'", (module,)), c.settings)
+    where, params = c.acc.terms_sql()
+    terms = svc.enrich_terms(db.query(f"SELECT * FROM terms WHERE module=? AND status='open' AND {where}", [module] + params),
+                             c.settings)
     order = {"overdue": 0, "urgent": 1, "soon": 2, "ok": 3}
     by_obj = {}
     for t in terms:
@@ -924,9 +954,9 @@ def module_list(request: Request, module: str, q: str = "", widok: str = "all"):
     return render(request, "module_list.html", c, module=module, meta=meta, rows=rows, q=q, view=widok)
 
 
-def visible_fields(c, module):
-    """Pola karty bez pól poufnych, gdy użytkownik nie ma prawa edycji."""
-    return [f for f in config.MODULES[module]["fields"] if not f.get("restricted") or c.can(module, "edit")]
+def visible_fields(c, module, level=access.VIEW):
+    """Pola karty bez notatek poufnych, gdy konto nie ma do nich dostępu (od 1.2.0 osobne ustawienie)."""
+    return [f for f in config.MODULES[module]["fields"] if not f.get("restricted") or c.acc.private_notes(level)]
 
 
 @app.get("/m/{module}/nowy", response_class=HTMLResponse)
@@ -968,7 +998,7 @@ def _bosses(employee_id):
 def _parse_object_form(c, module, form, object_id=None):
     meta = config.MODULES[module]
     data, errors = {}, []
-    for f in visible_fields(c, module):
+    for f in visible_fields(c, module, access.EDIT):
         raw = (form.get(f["name"]) or "").strip()
         if f.get("upper"):
             raw = " ".join(raw.upper().split())
@@ -1052,9 +1082,14 @@ def object_detail(request: Request, module: str, oid: int, rodzaj: str = "", rok
     if not obj:
         raise HTTPException(404)
     own = module == "employees" and c.user["employee_id"] == oid
-    if not c.can(module, "view") and not own:
+    card = c.acc.card(module, obj)
+    if not card:
         raise HTTPException(403)
-    rows = db.query("SELECT * FROM terms WHERE module=? AND object_id=? ORDER BY status, due_date", (module, oid))
+    if card == "simple":
+        return defects.simple_card(request, c, module, obj)
+    where, params = c.acc.terms_sql()
+    rows = db.query(f"SELECT * FROM terms WHERE module=? AND object_id=? AND {where} ORDER BY status, due_date",
+                    [module, oid] + params)
     terms = svc.enrich_terms(rows, c.settings)
     open_terms = [t for t in terms if t["status"] == "open"]
     done_terms = sorted([t for t in terms if t["status"] == "done"], key=lambda t: t["done_date"] or "", reverse=True)
@@ -1075,7 +1110,9 @@ def object_detail(request: Request, module: str, oid: int, rodzaj: str = "", rok
         extra["done_total"] = len(done_terms)
         done_terms = [t for t in done_terms if t["id"] not in linked]
     if c.can(module, "edit"):
-        extra["changes"] = object_changes(module, oid, 6)
+        extra["changes"] = object_changes(module, oid, 6, acc=c.acc)
+    if module in config.HISTORY_MODULES:
+        extra["defects"] = defects.for_object(c, module, oid)
     return render(request, "object_detail.html", c, module=module, meta=meta, obj=obj,
                   title=svc.object_display(module, obj), open_terms=open_terms, done_terms=done_terms,
                   custom=svc.custom_fields(module), cvalues=svc.custom_values(module, oid),
@@ -1153,6 +1190,7 @@ async def object_delete(request: Request, module: str, oid: int):
                      "(SELECT id FROM service_history WHERE module=? AND object_id=?)", (hist.section(module), module, oid))
         conn.execute("DELETE FROM service_history WHERE module=? AND object_id=?", (module, oid))
         conn.execute("DELETE FROM terms WHERE module=? AND object_id=?", (module, oid))
+        conn.execute("DELETE FROM defect_reports WHERE module=? AND object_id=?", (module, oid))
         conn.execute("DELETE FROM custom_values WHERE module=? AND object_id=?", (module, oid))
         conn.execute(f"DELETE FROM {meta['table']} WHERE id=?", (oid,))
     for f in files:
@@ -1168,10 +1206,9 @@ async def object_delete(request: Request, module: str, oid: int):
 def object_photo(request: Request, module: str, oid: int):
     module_or_404(module)
     c = ctx(request)
-    own = module == "employees" and c.user["employee_id"] == oid
-    if not c.can(module, "view") and not own:
-        raise HTTPException(403)
     obj = svc.get_object(module, oid)
+    if obj and not c.acc.card(module, obj):
+        raise HTTPException(403)
     if not obj or not obj.get("photo_path"):
         raise HTTPException(404)
     p = config.UPLOAD_DIR / Path(obj["photo_path"]).name
@@ -1188,23 +1225,28 @@ def object_photo(request: Request, module: str, oid: int):
 # ======================================================================
 
 def _term_or_404(c, tid, action="view"):
+    """Termin z kontrolą dostępu: podgląd – co najmniej „Podgląd” rodzaju, zmiany – „Edycja”,
+    usuwanie – „Edycja” i prawo usuwania w module, powiadamianie – „Podgląd” i prawo powiadamiania."""
     t = db.one("SELECT * FROM terms WHERE id=?", (tid,))
     if not t:
         raise HTTPException(404)
-    if action == "view":
-        if not svc.can_see_term(c.user, c.perms, t):
-            raise HTTPException(403)
-    else:
-        c.require(t["module"], action)
+    need = access.VIEW if action in ("view", "notify") else access.EDIT
+    if not c.acc.can_term(t, need):
+        raise HTTPException(403)
+    if action in ("delete", "notify") and not c.can(t["module"], action):
+        raise HTTPException(403)
     return t
 
 
 def _term_form_ctx(c, module, term, errors, objects=None):
+    # Lista rodzajów: tylko te, które konto może edytować (plus obecny rodzaj edytowanego terminu).
+    cats = [k for k in svc.categories(module) if c.acc.cat_level(k["id"]) >= access.EDIT
+            or (term.get("category_id") and k["id"] == term.get("category_id"))]
     return dict(
         module=module, meta=config.MODULES[module], term=term, errors=errors,
-        cats=svc.categories(module), employees=svc.employees_brief(),
+        cats=cats, employees=svc.employees_brief(),
         objects=[{"id": o["id"], "display": svc.object_display(module, o),
-                  "resp": o["id"] if module == "employees" else o.get("responsible_employee_id")}
+                  "resp": o["id"] if module == "employees" else None}
                  for o in (svc.all_objects(module) if config.MODULES[module]["has_objects"] else [])],
     )
 
@@ -1213,20 +1255,24 @@ def _term_form_ctx(c, module, term, errors, objects=None):
 def term_new(request: Request, modul: str = "", obiekt: int = 0):
     c = ctx(request)
     if modul not in config.MODULES:
-        allowed = [m for m in config.MODULES if c.can(m, "add")]
+        allowed = [m for m in config.MODULES if c.can(m, "add") and c.acc.cats_with(m, access.EDIT)]
         if not allowed:
             raise HTTPException(403)
         return render(request, "term_pick.html", c, allowed=allowed)
     c.require(modul, "add")
-    term = {"object_id": obiekt or None, "responsible_employee_id": svc.default_responsible(modul, obiekt) if obiekt else None}
+    if not c.acc.cats_with(modul, access.EDIT):
+        raise HTTPException(403, "Brak dostępu do żadnego rodzaju terminu w tym module.")
+    term = {"object_id": obiekt or None, "responsible_employee_id": None}
     return render(request, "term_form.html", c, **_term_form_ctx(c, modul, term, []))
 
 
-def _parse_term_form(module, form):
+def _parse_term_form(module, form, c=None, current=None):
+    """current: edytowany termin (jego rodzaj może zostać, nawet gdy zniknął z listy)."""
     meta = config.MODULES[module]
     errors = []
     category = (form.get("category") or "").strip()
-    if category == "__new__":
+    new_category = category == "__new__"
+    if new_category:
         category = (form.get("category_new") or "").strip()
     t = {
         "category": category,
@@ -1244,6 +1290,21 @@ def _parse_term_form(module, form):
     }
     if not t["category"]:
         errors.append("Wybierz rodzaj sprawy.")
+    elif c is not None:
+        cid = access.category_id(module, t["category"])
+        if new_category and not c.is_owner:
+            errors.append("Nowy rodzaj sprawy może dodać tylko właściciel.")
+        elif new_category and cid:
+            errors.append("Taki rodzaj sprawy już istnieje – wybierz go z listy.")
+        elif not new_category and current and t["category"] == current["category"] and current.get("category_id") is None:
+            if not c.is_owner:
+                errors.append("Ten termin ma rodzaj spoza listy. Zmienić go może tylko właściciel.")
+        elif not new_category and (cid is None or c.acc.cat_level(cid) < access.EDIT):
+            errors.append("Brak dostępu do wybranego rodzaju sprawy.")
+        t["category_id"] = cid if not (current and t["category"] == current["category"] and current.get("category_id") is None) \
+            else current.get("category_id")
+    if t["responsible_employee_id"] and not svc.get_object("employees", t["responsible_employee_id"]):
+        t["responsible_employee_id"] = None
     if not svc.parse_date(t["due_date"]):
         errors.append("Podaj poprawną datę terminu.")
     if meta["has_objects"]:
@@ -1266,12 +1327,14 @@ async def term_create(request: Request):
     module = form.get("module")
     module_or_404(module)
     c.require(module, "add")
-    t, errors = _parse_term_form(module, form)
+    t, errors = _parse_term_form(module, form, c)
     if errors:
         return render(request, "term_form.html", c, **_term_form_ctx(c, module, t, errors))
+    if not t["responsible_employee_id"]:
+        t["responsible_employee_id"] = svc.default_responsible(module, t["object_id"], t.get("category_id"))
     if form.get("category") == "__new__" and c.is_owner:
-        db.execute("INSERT OR IGNORE INTO categories(module,name,interval_value,interval_unit,sort) VALUES(?,?,?,?,99)",
-                   (module, t["category"], t["interval_value"], t["interval_unit"]))
+        t["category_id"] = db.execute("INSERT INTO categories(module,name,interval_value,interval_unit,sort) VALUES(?,?,?,?,99)",
+                                      (module, t["category"], t["interval_value"], t["interval_unit"]))
     t.update(module=module, status="open", created_by=c.user["id"], created_at=db.now_str(), updated_at=db.now_str())
     cols = list(t)
     tid = db.execute(f"INSERT INTO terms({','.join(cols)}) VALUES({','.join('?' * len(cols))})", list(t.values()))
@@ -1295,8 +1358,8 @@ def term_detail(request: Request, tid: int):
     else:
         history = db.query("SELECT * FROM terms WHERE module='company' AND category=? AND COALESCE(counterparty,'')=COALESCE(?,'') AND id<>? ORDER BY due_date DESC LIMIT 30",
                            (t["category"], t["counterparty"], tid))
-    history = svc.enrich_terms(history, c.settings)
-    return render(request, "term_detail.html", c, term=term, history=history,
+    history = svc.enrich_terms([h for h in history if c.acc.can_term(h)], c.settings)
+    return render(request, "term_detail.html", c, term=term, history=history, level=c.acc.term_level(t),
                   entry=db.one("SELECT id FROM service_history WHERE term_id=?", (tid,)),
                   attachments=attachments_for(t["module"], term_id=tid),
                   creator=db.one("SELECT username, full_name FROM users WHERE id=?", (t["created_by"],)) if t["created_by"] else None,
@@ -1318,7 +1381,7 @@ async def term_update(request: Request, tid: int):
     before = _term_or_404(c, tid, "edit")
     form = await form_data(request)
     module = before["module"]
-    t, errors = _parse_term_form(module, form)
+    t, errors = _parse_term_form(module, form, c, before)
     if errors:
         t["id"] = tid
         return render(request, "term_form.html", c, **_term_form_ctx(c, module, t, errors))
@@ -1372,7 +1435,8 @@ def term_done_get(request: Request, tid: int):
     base = svc.parse_date(t["due_date"]) if t["module"] == "company" else today
     nxt = svc.add_interval(base, t["interval_value"], t["interval_unit"]) if term["recurring"] else None
     kind, wanted = hist.suggest(t["category"], hist.kinds(t["module"]))
-    entry = {"kind": kind, "contractor": t["counterparty"], "cost": t["amount"], "on": wanted}
+    entry = {"kind": kind, "contractor": t["counterparty"], "on": wanted,
+             "cost": t["amount"] if c.acc.costs(t["module"], access.EDIT) else None}
     return render(request, "term_done.html", c, term=term, next_date=nxt.isoformat() if nxt else "",
                   base_mode="due" if t["module"] == "company" else "done", errors=[], entry=entry, cvalues={}, form={})
 
@@ -1397,6 +1461,8 @@ async def term_done_post(request: Request, tid: int):
         return go(f"/terminy/{tid}")
     if t["module"] in config.HISTORY_MODULES and form.get("to_history"):
         entry, entry_errors = kadry.parse_history(form, t["module"], done_on=done_date)
+        if not c.acc.costs(t["module"], access.EDIT):
+            entry["cost"] = None
         cvals, cf_errors = parse_custom(hist.section(t["module"]), form)
         entry_errors += cf_errors
         errors += [e for e in entry_errors if e not in errors]
@@ -1408,13 +1474,16 @@ async def term_done_post(request: Request, tid: int):
         return render(request, "term_done.html", c, term=term, next_date=next_date, base_mode="done", errors=errors,
                       entry=shown, cvalues=cvals, form=form)
     with db.tx() as conn:
-        conn.execute("UPDATE terms SET status='done', done_date=?, done_note=?, done_by=?, updated_at=? WHERE id=?",
-                     (done_date, note, c.user["id"], db.now_str(), tid))
+        # Warunek status='open' w jednej transakcji: drugie równoczesne kliknięcie niczego już nie zapisze.
+        if not conn.execute("UPDATE terms SET status='done', done_date=?, done_note=?, done_by=?, updated_at=? "
+                            "WHERE id=? AND status='open'", (done_date, note, c.user["id"], db.now_str(), tid)).rowcount:
+            return go(f"/terminy/{tid}")
         new_id = None
         if plan_next:
             copy = {k: t[k] for k in ("module", "object_id", "category", "title", "interval_value", "interval_unit",
                                       "remind_days", "responsible_employee_id", "counterparty", "amount",
                                       "document_number", "notes")}
+            copy["category_id"] = t.get("category_id")
             copy.update(due_date=next_date, status="open", previous_id=tid, created_by=c.user["id"],
                         created_at=db.now_str(), updated_at=db.now_str())
             cols = list(copy)
@@ -1487,7 +1556,7 @@ async def attachment_upload(request: Request):
         module, object_id = t["module"], t["object_id"]
     else:
         c.require(module, "edit")
-        if not svc.get_object(module, object_id):
+        if not config.MODULES[module]["has_objects"] or not svc.get_object(module, object_id):
             raise HTTPException(404)
     n = await save_attachments(c, form, module, object_id, term_id)
     if n:
@@ -1496,13 +1565,12 @@ async def attachment_upload(request: Request):
 
 
 def _attachment_access(c, a, action="view"):
-    if a["term_id"]:
-        _term_or_404(c, a["term_id"], action)
-    else:
-        own = a["module"] == "employees" and c.user["employee_id"] == a["object_id"]
-        if action == "view" and own:
-            return
-        c.require(a["module"], action)
+    """Plik terminu – jak termin, wpisu historii – jak wpis, zgłoszenia – jak zgłoszenie, karty – jak karta."""
+    need = access.VIEW if action == "view" else access.EDIT
+    if c.acc.attachment_level(a) < need:
+        raise HTTPException(403)
+    if action == "delete" and not a.get("defect_id") and not c.can(a["module"], "delete"):
+        raise HTTPException(403)
 
 
 @app.get("/zalaczniki/{aid}")
@@ -1543,9 +1611,7 @@ async def attachment_delete(request: Request, aid: int):
 @app.get("/api/terminy/{tid}/powiadomienie")
 def notify_data(request: Request, tid: int):
     c = ctx(request)
-    t = _term_or_404(c, tid)
-    if not c.can(t["module"], "notify"):
-        raise HTTPException(403, "Brak uprawnienia do powiadamiania w tym module.")
+    t = _term_or_404(c, tid, "notify")
     term = svc.enrich_terms([t], c.settings)[0]
     contacts = []
     # Pełna lista kontaktów tylko dla osób, które i tak widzą kartotekę pracowników;
@@ -1585,9 +1651,7 @@ async def notify_log(request: Request):
         raise HTTPException(400)
     if not security.csrf_valid(request.session, data.get("csrf")):
         raise HTTPException(400)
-    t = _term_or_404(c, int_or_none(data.get("term_id")) or 0)
-    if not c.can(t["module"], "notify"):
-        raise HTTPException(403)
+    t = _term_or_404(c, int_or_none(data.get("term_id")) or 0, "notify")
     channel = "SMS" if data.get("channel") == "sms" else "e-mail"
     copied = data.get("mode") == "copy"
     term = svc.enrich_terms([t], c.settings)[0]
@@ -1604,6 +1668,12 @@ async def notify_log(request: Request):
 # ======================================================================
 #  EKSPORT
 # ======================================================================
+
+def require_export(c):
+    """Eksport, wydruki i pobieranie kalendarza wymagają osobnej zgody (od 1.2.0)."""
+    if not c.acc.can_export():
+        raise HTTPException(403, "Brak zgody na eksport i wydruki. Poproś właściciela o jej nadanie.")
+
 
 def _export_response(fmt, filename, title, headers, rows):
     if fmt == "xlsx":
@@ -1622,6 +1692,7 @@ def export_terms(request: Request, fmt: str, widok: str = "all", modul: str = ""
     c = ctx(request)
     if fmt not in ("csv", "xlsx"):
         raise HTTPException(404)
+    require_export(c)
     module = modul if modul in config.MODULES else None
     if module:
         c.require(module, "view")
@@ -1642,6 +1713,7 @@ def export_module(request: Request, module: str, fmt: str):
     meta = module_or_404(module)
     c = ctx(request)
     c.require(module, "view")
+    require_export(c)
     if fmt not in ("csv", "xlsx") or not meta["has_objects"]:
         raise HTTPException(404)
     emps = {e["id"]: f"{e['first_name']} {e['last_name']}" for e in svc.employees_brief()}
@@ -1702,10 +1774,29 @@ def users_list(request: Request):
     return render(request, "panel/users.html", c, users=users)
 
 
-def _user_form_ctx(c, u, errors, perms=None):
-    return dict(u=u, errors=errors, employees=svc.employees_brief(),
-                uperms=perms if perms is not None else (security.load_permissions(u) if u.get("id") else
-                                                        {m: {a: False for a in config.ACTIONS} for m in config.MODULES}))
+def _user_form_ctx(c, u, errors, perms=None, levels=None, template_uid=None):
+    """Formularz konta. template_uid – „skopiuj uprawnienia z…” (wypełnia formularz, zapis dopiero po kliknięciu)."""
+    src = template_uid or u.get("id")
+    src_user = db.one("SELECT * FROM users WHERE id=?", (src,)) if src else None
+    if perms is None:
+        perms = (security.load_permissions(src_user) if src_user else
+                 {m: {a: False for a in config.ACTIONS} for m in config.MODULES})
+    if levels is None:
+        levels = access.load_levels(src) if src_user else ({}, {})
+    cats = {m: svc.categories(m) for m in config.MODULES}
+    others = db.query("SELECT id, username, full_name FROM users WHERE role='user' AND id<>? ORDER BY username", (u.get("id") or 0,))
+    return dict(u=u, errors=errors, employees=svc.employees_brief(), uperms=perms, ucats=levels[0], usens=levels[1],
+                cats_by_module=cats, SENSITIVE=access.SENSITIVE, copy_users=others, template_uid=template_uid,
+                needs_reauth=time.time() - float(c.request.session.get("reauth_at") or 0) >= REAUTH_SECONDS,
+                responsible_cats=_responsible_without_access(u, levels[0]) if u.get("id") else [])
+
+
+def _responsible_without_access(u, cat_levels):
+    """Rodzaje, za które pracownik tego konta odpowiada, a konto nie ma do nich dostępu (ostrzeżenie w panelu)."""
+    if not u.get("employee_id") or u.get("role") == "owner":
+        return []
+    return [r for r in db.query("SELECT * FROM categories WHERE responsible_employee_id=?", (u["employee_id"],))
+            if not cat_levels.get(r["id"])]
 
 
 def _parse_user_form(form, uid=None):
@@ -1727,14 +1818,45 @@ def _parse_user_form(form, uid=None):
     for m in perms:
         if any(perms[m].values()):
             perms[m]["view"] = True
-    return u, perms, errors
+    # Poziomy per rodzaj terminu (0 brak, 1 podgląd, 2 edycja) i dane wrażliwe. Brak pola = brak dostępu.
+    def lvl(name, allowed=(0, 1, 2)):
+        v = int_or_none(form.get(name))
+        return v if v in allowed else 0
+    cats = {r["id"]: lvl(f"c_{r['id']}") for r in svc.categories()}
+    sens = {k: lvl(f"s_{k}", (0, 1, 2) if meta[2] else (0, 2)) for k, meta in access.SENSITIVE.items()}
+    return u, perms, (cats, sens), errors
+
+
+def _levels_summary(perms, levels):
+    """Opis uprawnień do dziennika: moduły, poziomy rodzajów i danych wrażliwych."""
+    cats, sens = levels
+    names = {r["id"]: (r["module"], r["name"]) for r in svc.categories()}
+    word = {1: "podgląd", 2: "edycja"}
+    parts = [_perm_summary(perms)]
+    by_mod = {}
+    for cid, v in sorted(cats.items()):
+        if v and cid in names:
+            m, n = names[cid]
+            by_mod.setdefault(m, []).append(f"{n} – {word[v]}")
+    for m, items in by_mod.items():
+        parts.append(f"Rodzaje ({config.MODULES[m]['label']}): " + ", ".join(items))
+    s_on = [f"{access.SENSITIVE[k][1]} – {word.get(v, v)}" for k, v in sens.items() if v]
+    if s_on:
+        parts.append("Dane wrażliwe: " + ", ".join(s_on))
+    return "; ".join(parts)
+
+
+def _save_access(uid, perms, levels):
+    security.save_permissions(uid, perms)
+    with db.tx() as conn:
+        access.save_levels(conn, uid, *levels)
 
 
 @app.get("/panel/uzytkownicy/nowy", response_class=HTMLResponse)
-def user_new(request: Request):
+def user_new(request: Request, wzor: int = 0):
     c = ctx(request)
     c.require_owner()
-    return render(request, "panel/user_form.html", c, **_user_form_ctx(c, {"active": 1, "role": "user"}, []))
+    return render(request, "panel/user_form.html", c, **_user_form_ctx(c, {"active": 1, "role": "user"}, [], template_uid=wzor or None))
 
 
 @app.post("/panel/uzytkownicy/nowy")
@@ -1742,7 +1864,12 @@ async def user_create(request: Request):
     c = ctx(request)
     c.require_owner()
     form = await form_data(request)
-    u, perms, errors = _parse_user_form(form)
+    u, perms, levels, errors = _parse_user_form(form)
+    if not errors and (u["role"] == "owner" or any(any(a.values()) for a in perms.values())
+                       or any(levels[0].values()) or any(levels[1].values())):
+        err = reauth_error(request, c, form)
+        if err:
+            errors.append(err)
     pw = form.get("password") or ""
     if pw:
         problems = security.password_problems(pw, u["username"])
@@ -1751,7 +1878,7 @@ async def user_create(request: Request):
     else:
         pw = security.generate_temp_password()
     if errors:
-        return render(request, "panel/user_form.html", c, **_user_form_ctx(c, u, errors, perms))
+        return render(request, "panel/user_form.html", c, **_user_form_ctx(c, u, errors, perms, levels))
     uid = db.execute(
         """INSERT INTO users(username,password_hash,full_name,email,phone,role,employee_id,active,notify_channel,
                              must_change_password,created_at) VALUES(?,?,?,?,?,?,?,?,?,1,?)""",
@@ -1759,10 +1886,12 @@ async def user_create(request: Request):
          u["employee_id"], u["active"], u["notify_channel"], db.now_str()),
     )
     if u["role"] == "user":
-        security.save_permissions(uid, perms)
+        _save_access(uid, perms, levels)
     created = db.one("SELECT * FROM users WHERE id=?", (uid,))
     after = dict(created)
-    after["uprawnienia"] = _perm_summary(perms) if u["role"] == "user" else "właściciel – pełny dostęp"
+    after["uprawnienia"] = _levels_summary(perms, levels) if u["role"] == "user" else "właściciel – pełny dostęp"
+    security.alert("permissions", f"{c.user['username']} utworzył(a) konto {u['username']} "
+                   f"({'właściciel' if u['role'] == 'owner' else 'użytkownik'}).", uid)
     c.audit("create", None, "konto", uid, f"Dodano konto {u['username']} ({'właściciel' if u['role'] == 'owner' else 'użytkownik'})", None, after)
     return render(request, "panel/temp_password.html", c, target=created, password=pw, created=True)
 
@@ -1777,13 +1906,13 @@ def _perm_summary(perms):
 
 
 @app.get("/panel/uzytkownicy/{uid}", response_class=HTMLResponse)
-def user_edit(request: Request, uid: int):
+def user_edit(request: Request, uid: int, wzor: int = 0):
     c = ctx(request)
     c.require_owner()
     u = db.one("SELECT * FROM users WHERE id=?", (uid,))
     if not u:
         raise HTTPException(404)
-    return render(request, "panel/user_form.html", c, **_user_form_ctx(c, u, []),
+    return render(request, "panel/user_form.html", c, **_user_form_ctx(c, u, [], template_uid=wzor or None),
                   protected=_primary_protected(c, u), session_count=sessions.count_user_sessions(uid))
 
 
@@ -1817,7 +1946,16 @@ async def user_update(request: Request, uid: int):
     if not before:
         raise HTTPException(404)
     form = await form_data(request)
-    u, perms, errors = _parse_user_form(form, uid)
+    u, perms, levels, errors = _parse_user_form(form, uid)
+    old_levels = access.load_levels(uid)
+    old_perms = security.load_permissions(before) if before["role"] == "user" else None
+    access_changed = (before["role"] != u["role"] or before["active"] != u["active"]
+                      or (u["role"] == "user" and (old_perms != perms or old_levels[0] != {k: v for k, v in levels[0].items() if v}
+                                                   or old_levels[1] != {k: v for k, v in levels[1].items() if v})))
+    if access_changed and not errors:
+        err = reauth_error(request, c, form)
+        if err:
+            errors.append(err)
     if _primary_protected(c, before):
         # Login i e-mail głównego właściciela zmienia tylko on sam (w profilu albo tutaj na własnym koncie).
         u["username"], u["email"] = before["username"], before["email"]
@@ -1826,9 +1964,9 @@ async def user_update(request: Request, uid: int):
     if errors:
         u["id"] = uid
         u["is_primary"] = before["is_primary"]
-        return render(request, "panel/user_form.html", c, **_user_form_ctx(c, u, errors, perms),
+        return render(request, "panel/user_form.html", c, **_user_form_ctx(c, u, errors, perms, levels),
                       protected=_primary_protected(c, before), session_count=sessions.count_user_sessions(uid))
-    before_perms = _perm_summary(security.load_permissions(before)) if before["role"] == "user" else "właściciel – pełny dostęp"
+    before_perms = (_levels_summary(old_perms, old_levels) if before["role"] == "user" else "właściciel – pełny dostęp")
     bump = 1 if (before["active"] and not u["active"]) or before["role"] != u["role"] else 0
     db.execute("""UPDATE users SET username=?, full_name=?, email=?, phone=?, role=?, employee_id=?, active=?,
                   notify_channel=?, session_version=session_version+? WHERE id=?""",
@@ -1840,13 +1978,17 @@ async def user_update(request: Request, uid: int):
         # Wyłączenie konta lub odebranie roli właściciela unieważnia jego kod odzyskiwania.
         db.execute("UPDATE users SET recovery_hash=NULL, recovery_created_at=NULL WHERE id=?", (uid,))
     if u["role"] == "user":
-        security.save_permissions(uid, perms)
+        _save_access(uid, perms, levels)
     else:
         db.execute("DELETE FROM user_permissions WHERE user_id=?", (uid,))
+        with db.tx() as conn:
+            access.save_levels(conn, uid, {}, {})
     after = db.one("SELECT * FROM users WHERE id=?", (uid,))
     b, a = dict(before), dict(after)
     b["uprawnienia"] = before_perms
-    a["uprawnienia"] = _perm_summary(perms) if u["role"] == "user" else "właściciel – pełny dostęp"
+    a["uprawnienia"] = _levels_summary(perms, levels) if u["role"] == "user" else "właściciel – pełny dostęp"
+    if access_changed:
+        security.alert("permissions", f"{c.user['username']} zmienił(a) uprawnienia konta {u['username']}.", uid)
     c.audit("update", None, "konto", uid, f"Zmieniono konto {u['username']}", b, a)
     flash(request, "Zapisano konto i uprawnienia.")
     return go("/panel/uzytkownicy")
@@ -1922,13 +2064,25 @@ def categories_page(request: Request):
     c.require_owner()
     cats = svc.categories()
     usage = {(r["module"], r["category"]): r["n"] for r in db.query("SELECT module, category, COUNT(*) n FROM terms GROUP BY module, category")}
+    open_resp = {(r["category_id"]): r["n"] for r in db.query(
+        "SELECT t.category_id, COUNT(*) n FROM terms t JOIN categories k ON k.id=t.category_id WHERE t.status='open' "
+        "AND k.responsible_employee_id IS NOT NULL AND COALESCE(t.responsible_employee_id,0)<>k.responsible_employee_id "
+        "GROUP BY t.category_id")}
+    accounts = {u["employee_id"]: u for u in db.query("SELECT * FROM users WHERE employee_id IS NOT NULL AND active=1")}
     for cat in cats:
         cat["used"] = usage.get((cat["module"], cat["name"]), 0)
+        cat["to_reassign"] = open_resp.get(cat["id"], 0)
+        acc_user = accounts.get(cat.get("responsible_employee_id"))
+        cat["resp_no_access"] = None
+        if acc_user and acc_user["role"] == "user":
+            if access.Access(acc_user).cat_level(cat["id"]) < access.VIEW:
+                cat["resp_no_access"] = acc_user
     entries = {(r["module"], r["kind"]): r["n"] for r in db.query("SELECT module, kind, COUNT(*) n FROM service_history GROUP BY module, kind")}
     for k in db.query("SELECT * FROM history_kinds ORDER BY module, sort, name"):
         cats.append({**k, "module": hist.section(k["module"]), "used": entries.get((k["module"], k["key"]), 0),
                      "locked": k["key"] in config.HISTORY_KINDS_LOCKED})
-    return render(request, "panel/categories.html", c, cats=cats)
+    handlers = {m: int_or_none(c.settings.get(f"defect_handler_{m}")) for m in config.HISTORY_MODULES}
+    return render(request, "panel/categories.html", c, cats=cats, employees=svc.employees_brief(), handlers=handlers)
 
 
 def _history_kind_save(request, c, form, module):
@@ -1991,10 +2145,64 @@ async def categories_save(request: Request):
         if before:
             iv = int_or_none(form.get("interval_value"))
             iu = form.get("interval_unit") if iv else None
-            db.execute("UPDATE categories SET interval_value=?, interval_unit=? WHERE id=?", (iv, iu, cid))
-            c.audit("update", before["module"], "rodzaj sprawy", cid, f"Zmieniono cykl: {before['name']}", before,
+            name = " ".join((form.get("name") or before["name"]).split())[:120] or before["name"]
+            resp = int_or_none(form.get("responsible_employee_id")) if "responsible_employee_id" in form else before["responsible_employee_id"]
+            if resp and not svc.get_object("employees", resp):
+                resp = None
+            if name != before["name"] and db.one("SELECT id FROM categories WHERE module=? AND name=? COLLATE NOCASE AND id<>?",
+                                                 (before["module"], name, cid)):
+                flash(request, "Taki rodzaj już istnieje w tym module.", "error")
+                return go("/panel/rodzaje")
+            with db.tx() as conn:
+                conn.execute("UPDATE categories SET name=?, interval_value=?, interval_unit=?, responsible_employee_id=? WHERE id=?",
+                             (name, iv, iu, resp, cid))
+                if name != before["name"]:
+                    # Dostęp jest przypisany do numeru rodzaju, więc zmiana nazwy niczego nie otwiera ani nie zabiera.
+                    conn.execute("UPDATE terms SET category=? WHERE category_id=?", (name, cid))
+            c.audit("update", before["module"], "rodzaj sprawy", cid, f"Zmieniono rodzaj sprawy: {before['name']}", before,
                     db.one("SELECT * FROM categories WHERE id=?", (cid,)))
-            flash(request, "Zapisano.")
+            flash(request, "Zapisano." + (" Otwarte terminy z inną osobą odpowiedzialną możesz przepisać przyciskiem „Przepisz”."
+                                          if resp and resp != before["responsible_employee_id"] else ""))
+    elif action == "reassign":
+        # Przepisanie osoby odpowiedzialnej w otwartych terminach – dopiero po zatwierdzeniu przez właściciela.
+        cid = int_or_none(form.get("id"))
+        cat = db.one("SELECT * FROM categories WHERE id=?", (cid,))
+        if cat and cat["responsible_employee_id"] and form.get("confirm") == "1":
+            n = db.execute_rowcount("UPDATE terms SET responsible_employee_id=?, updated_at=? WHERE category_id=? AND status='open' "
+                                    "AND COALESCE(responsible_employee_id,0)<>?",
+                                    (cat["responsible_employee_id"], db.now_str(), cid, cat["responsible_employee_id"]))
+            c.audit("update", cat["module"], "rodzaj sprawy", cid,
+                    f"Przepisano osobę odpowiedzialną w otwartych terminach rodzaju {cat['name']} ({n})")
+            flash(request, f"Przepisano otwarte terminy: {n}.")
+    elif action == "grant":
+        # Nadanie podglądu rodzaju kontu osoby odpowiedzialnej (propozycja z ostrzeżenia).
+        cid, uid = int_or_none(form.get("id")), int_or_none(form.get("user_id"))
+        cat = db.one("SELECT * FROM categories WHERE id=?", (cid,))
+        target = db.one("SELECT * FROM users WHERE id=? AND role='user'", (uid,))
+        if cat and target:
+            err = reauth_error(request, c, form)
+            if err:
+                flash(request, err, "error")
+                return go("/panel/rodzaje")
+            p = security.load_permissions(target)
+            if not p[cat["module"]]["view"]:
+                p[cat["module"]]["view"] = True
+                security.save_permissions(uid, p)
+            db.execute("INSERT INTO category_permissions(user_id,category_id,level) VALUES(?,?,1) "
+                       "ON CONFLICT(user_id,category_id) DO UPDATE SET level=MAX(level,1)", (uid, cid))
+            c.audit("update", None, "konto", uid, f"Nadano podgląd rodzaju {cat['name']} kontu {target['username']}",
+                    {"rodzaj": cat["name"], "poziom": "brak"}, {"rodzaj": cat["name"], "poziom": "podgląd"})
+            security.alert("permissions", f"{c.user['username']} nadał(a) kontu {target['username']} podgląd rodzaju {cat['name']}.", uid)
+            flash(request, f"Konto {target['username']} widzi teraz rodzaj „{cat['name']}”.")
+    elif action == "defect_handler":
+        module = form.get("module")
+        if module in config.HISTORY_MODULES:
+            eid = int_or_none(form.get("employee_id"))
+            before = c.settings.get(f"defect_handler_{module}") or ""
+            db.set_setting(f"defect_handler_{module}", str(eid) if eid and svc.get_object("employees", eid) else "")
+            c.audit("settings", module, "ustawienia", None, "Zmieniono osobę od zgłoszeń usterek",
+                    {"osoba od usterek": before}, {"osoba od usterek": str(eid or "")})
+            flash(request, "Zapisano osobę od zgłoszeń usterek.")
     elif action == "delete":
         cid = int_or_none(form.get("id"))
         before = db.one("SELECT * FROM categories WHERE id=?", (cid,))
@@ -2207,7 +2415,8 @@ AUDIT_LABELS = {
     "is_primary": "Główny właściciel", "active": "Aktywne", "must_change_password": "Wymagana zmiana hasła",
     "recovery_created_at": "Kod odzyskiwania z dnia", "last_login": "Ostatnie logowanie",
     "totp_secret": "Klucz logowania dwuetapowego", "totp_enabled": "Logowanie dwuetapowe",
-    "calendar_token": "Adres kalendarza", "notify_channel": "Powiadomienia automatyczne",
+    "calendar_token": "Adres kalendarza", "calendar_token_hash": "Adres kalendarza", "notify_channel": "Powiadomienia automatyczne",
+    "defect_id": "Nr zgłoszenia usterki", "category_id": "Nr rodzaju sprawy",
     "original_name": "Plik", "stored_name": "Nazwa pliku na dysku", "mime": "Typ pliku", "size": "Rozmiar",
     "sort": "Kolejność", "key": "Oznaczenie", "field_type": "Rodzaj pola", "required": "Pole wymagane",
     "employees": "Pracownicy", "vehicles": "Pojazdy", "machines": "Maszyny", "terms": "Terminy",
@@ -2300,16 +2509,79 @@ def _change_value(key, value, names, module):
     return value
 
 
-def object_changes(module, oid, limit, offset=0):
-    """Historia zmian karty (pracownik, pojazd, maszyna) z dziennika zdarzeń."""
-    rows = _with_changes(db.query("SELECT * FROM audit_log WHERE module=? AND object_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
-                                  (module, oid, limit, offset)))
+LEAVE_LABEL_TO_KIND = {v["label"]: k for k, v in config.LEAVE_KINDS.items()}
+
+
+def _audit_visible(acc, r):
+    """Czy konto może zobaczyć wpis historii zmian karty. Usuwa z wpisu pola, do których nie ma dostępu."""
+    if acc is None or acc.owner:
+        return True
+    snap = {}
+    for raw in (r.get("after_json"), r.get("before_json")):
+        if raw:
+            try:
+                snap = {**json.loads(raw), **snap}
+            except ValueError:
+                pass
+    rt, rid = r["record_type"], r["record_id"]
+    if rt == "termin":
+        t = db.one("SELECT * FROM terms WHERE id=?", (rid,)) if rid else None
+        if not t:
+            cid = snap.get("category_id") or access.category_id(r["module"], snap.get("category"))
+            t = {"id": rid or 0, "module": r["module"], "object_id": snap.get("object_id"), "category_id": cid}
+            if snap.get("category") == config.LEAVE_TERM_CATEGORY:
+                return acc.leave_level(snap.get("object_id"), "wypoczynkowy") >= access.VIEW
+        if not acc.can_term(t):
+            return False
+    elif rt == "załącznik":
+        a = db.one("SELECT * FROM attachments WHERE id=?", (rid,)) if rid else None
+        if not a and snap.get("module"):
+            a = snap
+        if not a or acc.attachment_level(a) < access.VIEW:
+            return False
+    elif rt == "wpis historii":
+        h = db.one("SELECT * FROM service_history WHERE id=?", (rid,)) if rid else None
+        h = h or {"module": r["module"], "term_id": snap.get("term_id")}
+        if acc.history_level(h) < access.VIEW:
+            return False
+        if not acc.costs(r["module"]):
+            r["changes"] = [x for x in r["changes"] if x[0] != "cost"]
+            if isinstance(r.get("snapshot"), dict):
+                r["snapshot"].pop("cost", None)
+    elif rt == "urlop":
+        kind = LEAVE_LABEL_TO_KIND.get(snap.get("rodzaj"), "inny")
+        if acc.leave_level(snap.get("employee_id"), kind) < access.VIEW:
+            return False
+    elif rt == "zgłoszenie usterki":
+        d = db.one("SELECT * FROM defect_reports WHERE id=?", (rid,)) if rid else None
+        if not d or acc.defect_level(d) < access.VIEW:
+            return False
+    elif rt == "pracownik" and not acc.private_notes():
+        r["changes"] = [x for x in r["changes"] if x[0] != "private_notes"]
+        if isinstance(r.get("snapshot"), dict):
+            r["snapshot"].pop("private_notes", None)
+        if r["action"] == "update" and not r["changes"]:
+            return False
+    return True
+
+
+def object_changes(module, oid, limit, offset=0, acc=None, with_total=False):
+    """Historia zmian karty (pracownik, pojazd, maszyna) z dziennika zdarzeń – tylko wpisy, do których konto ma dostęp."""
+    if acc is None or acc.owner:
+        rows = _with_changes(db.query("SELECT * FROM audit_log WHERE module=? AND object_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
+                                      (module, oid, limit, offset)))
+        total = db.one("SELECT COUNT(*) n FROM audit_log WHERE module=? AND object_id=?", (module, oid))["n"]
+    else:
+        rows = [r for r in _with_changes(db.query("SELECT * FROM audit_log WHERE module=? AND object_id=? ORDER BY id DESC",
+                                                  (module, oid))) if _audit_visible(acc, r)]
+        total = len(rows)
+        rows = rows[offset:offset + limit]
     labels = {**CHANGE_LABELS, **{f["name"]: f["label"] for f in config.MODULES[module]["fields"]}}
     names = _employee_names()
     for r in rows:
         r["changes"] = [(labels.get(k, k), _change_value(k, b, names, module), _change_value(k, a, names, module))
                         for k, b, a in r["changes"] if k not in CHANGE_SKIP]
-    return rows
+    return (rows, total) if with_total else rows
 
 
 @app.get("/panel/dziennik", response_class=HTMLResponse)
@@ -2354,3 +2626,5 @@ def audit_export(request: Request, fmt: str, od: str = "", do: str = "", uzytkow
 from . import extra  # noqa: E402,F401
 # Urlopy, wydany sprzęt i uprawnienia pracowników, historia serwisowa, historia zmian.
 from . import kadry  # noqa: E402
+# Zgłaszanie usterek pojazdów i maszyn (od 1.2.0).
+from . import defects  # noqa: E402

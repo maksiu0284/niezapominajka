@@ -30,9 +30,9 @@
       {% set names = cats|map(attribute="name")|list %}
       <select name="category" id="category" required data-category-select>
         <option value="">— wybierz —</option>
-        {% for cat in cats %}<option value="{{ cat.name }}" data-iv="{{ cat.interval_value or '' }}" data-iu="{{ cat.interval_unit or '' }}" {{ 'selected' if term.category == cat.name }}>{{ cat.name }}{% if cat.interval_value %} (co {{ cat.interval_value }} {{ UNITS[cat.interval_unit] }}){% endif %}</option>{% endfor %}
+        {% for cat in cats %}<option value="{{ cat.name }}" data-iv="{{ cat.interval_value or '' }}" data-iu="{{ cat.interval_unit or '' }}" data-resp="{{ cat.responsible_employee_id or '' }}" {{ 'selected' if term.category == cat.name }}>{{ cat.name }}{% if cat.interval_value %} (co {{ cat.interval_value }} {{ UNITS[cat.interval_unit] }}){% endif %}</option>{% endfor %}
         {% if term.category and term.category not in names %}<option value="{{ term.category }}" selected>{{ term.category }}</option>{% endif %}
-        <option value="__new__">+ inny rodzaj…</option>
+        {% if is_owner %}<option value="__new__">+ inny rodzaj…</option>{% endif %}
       </select>
       <input type="text" name="category_new" id="category_new" placeholder="Nazwa nowego rodzaju sprawy" hidden class="mt-2">
       {% if is_owner %}<span class="hint" data-new-hint hidden>Nowy rodzaj zostanie dodany do listy.</span>{% endif %}

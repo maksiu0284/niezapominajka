@@ -1,4 +1,6 @@
 """Hasła, kody odzyskiwania, uprawnienia i dziennik zdarzeń."""
+import base64
+import hashlib
 import hmac
 import json
 import math
@@ -13,14 +15,27 @@ from . import config, db
 RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # bez 0/O, 1/I
 
 
+PREHASH = "$nz1$"  # od 1.2.0: bcrypt(base64(sha256(hasło))) – działa dla haseł dłuższych niż 72 bajty
+
+
+def _prehash(password: str) -> bytes:
+    return base64.b64encode(hashlib.sha256(password.encode("utf-8")).digest())
+
+
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode()
+    return PREHASH + bcrypt.hashpw(_prehash(password), bcrypt.gensalt()).decode()
 
 
 def verify_password(password: str, password_hash: str) -> bool:
+    """Sprawdza nowe hasła ($nz1$…) i stare hashe bcrypt sprzed 1.2.0 (hasła do 72 bajtów)."""
     try:
-        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode())
-    except (ValueError, TypeError):
+        if password_hash.startswith(PREHASH):
+            return bcrypt.checkpw(_prehash(password), password_hash[len(PREHASH):].encode())
+        raw = password.encode("utf-8")
+        if len(raw) > 72:
+            return False
+        return bcrypt.checkpw(raw, password_hash.encode())
+    except (ValueError, TypeError, AttributeError):
         return False
 
 
@@ -83,6 +98,8 @@ def password_problems(password: str, username: str = "") -> list:
     problems = []
     if len(password) < 12:
         problems.append("co najmniej 12 znaków")
+    if len(password) > 256:
+        problems.append("najwyżej 256 znaków")
     if not re.search(r"[a-ząćęłńóśźż]", password):
         problems.append("mała litera")
     if not re.search(r"[A-ZĄĆĘŁŃÓŚŹŻ]", password):
@@ -191,7 +208,7 @@ def _clean(d):
         if k in ("password_hash", "recovery_hash", "session_version", "failed_attempts", "locked_until",
                  "totp_last"):
             continue
-        if k in config.SECRET_SETTINGS or k in ("totp_secret", "calendar_token"):
+        if k in config.SECRET_SETTINGS or k in ("totp_secret", "calendar_token", "calendar_token_hash"):
             v = "•••" if v else ""
         if isinstance(v, bytes):
             v = "<plik>"
@@ -230,3 +247,37 @@ def diff(before_json, after_json):
     a = json.loads(after_json) if after_json else {}
     keys = [k for k in dict.fromkeys(list(b) + list(a)) if k not in ("updated_at", "created_at")]
     return [(k, b.get(k), a.get(k)) for k in keys if b.get(k) != a.get(k)]
+
+
+# ---------- ALERTY BEZPIECZEŃSTWA (Z5, od 1.2.0) ----------
+ALERT_KINDS = {"device": "Nowe urządzenie", "password": "Seria błędnych haseł", "permissions": "Zmiana uprawnień",
+               "backup": "Kopia zapasowa", "backup_old": "Brak świeżej kopii", "remote": "Dostęp zdalny", "2fa": "Logowanie dwuetapowe"}
+
+
+def alert(kind, text, user_id=None, mail=True):
+    """Zapisuje alert dla właścicieli (pulpit + panel) i – gdy skonfigurowano e-mail – wysyła go właścicielom w tle."""
+    db.execute("INSERT INTO security_alerts(ts,kind,user_id,text) VALUES(?,?,?,?)", (db.now_str(), kind, user_id, text[:500]))
+    if mail:
+        import threading
+        threading.Thread(target=_mail_alert, args=(kind, text), daemon=True).start()
+
+
+def _mail_alert(kind, text):
+    from . import notify
+    try:
+        s = db.get_settings()
+        if s.get("security_alert_mail", "1") != "1" or not notify.email_configured(s):
+            return
+        subject = f"{config.APP_NAME}: {ALERT_KINDS.get(kind, 'alert bezpieczeństwa')}"
+        for u in db.query("SELECT * FROM users WHERE role='owner' AND active=1 AND email<>''"):
+            try:
+                notify.send_email(s, u["email"], subject, f"{text}\n\nSzczegóły: {notify.base_url(s)}/panel/bezpieczenstwo\n")
+                notify.log("alert", "email", u["full_name"] or u["username"], u["email"], None, subject, True)
+            except notify.SendError as exc:
+                notify.log("alert", "email", u["full_name"] or u["username"], u["email"], None, subject, False, str(exc))
+    except Exception:  # alert nie może zatrzymać działania programu  # nosec B110
+        pass
+
+
+def unseen_alerts():
+    return db.query("SELECT * FROM security_alerts WHERE seen=0 ORDER BY id DESC LIMIT 20")
