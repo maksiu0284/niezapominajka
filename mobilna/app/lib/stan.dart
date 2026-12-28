@@ -77,7 +77,14 @@ class Stan extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const koncowkaNowej = '.przywracana';
+
   void _otworz() {
+    // pozostałość po przerwanym przywracaniu (wyłączony telefon, brak miejsca) – stara baza jest nietknięta
+    for (final s in ['', '-journal', '-wal', '-shm']) {
+      final f = File('$katalogDanych/${Baza.nazwaPliku}$koncowkaNowej$s');
+      if (f.existsSync()) f.deleteSync();
+    }
     _baza = Baza.otworz(katalogDanych, _klucz!);
     _uslugi = Uslugi(_baza!);
     _sejf = Sejf(_baza!);
@@ -185,8 +192,9 @@ class Stan extends ChangeNotifier {
     final kluczKopii = _zHex(man['db_key'] as String? ?? '');
     final schema = man['schema'] as int? ?? 999;
     if (schema > wersjaSchematu) throw BladKopii('Kopia pochodzi z nowszej wersji aplikacji. Zaktualizuj aplikację.');
-    Directory(katalogTymczasowy).createSync(recursive: true);
-    final tmp = '$katalogTymczasowy/przywracana-${DateTime.now().microsecondsSinceEpoch}.db';
+    // Nowa baza powstaje obok obecnej (ten sam katalog = ten sam system plików), a podmiana to jedno
+    // atomowe przemianowanie. Przerwanie w dowolnym momencie zostawia albo starą, albo nową bazę – nigdy żadnej.
+    final tmp = '$katalogDanych/${Baza.nazwaPliku}$koncowkaNowej';
     File(tmp).writeAsBytesSync(db, flush: true);
     try {
       final t = Baza.otworzPlik(tmp, kluczKopii);
@@ -197,23 +205,28 @@ class Stan extends ChangeNotifier {
           throw BladKopii('Kopia nie zawiera danych Niezapominajki.');
         }
         t.execute('PRAGMA journal_mode = DELETE');
+        // PIN należy do telefonu, nie do kopii – zerowany przed podmianą, więc obowiązuje także po przerwaniu.
+        t.execute("UPDATE settings SET value='' WHERE key IN ('pin_hash','bio_hash')");
         t.execute("PRAGMA hexrekey='${hex(_klucz!)}'");
       } finally {
         t.close();
       }
-      // lokalna kopia bezpieczeństwa obecnych danych
+      // lokalna kopia bezpieczeństwa obecnych danych (zaszyfrowana tym samym kluczem), najwyżej 3 ostatnie
       final kopie = '$katalogDanych/kopie-lokalne';
       Directory(kopie).createSync(recursive: true);
-      baza.db.execute('VACUUM INTO ?', ['$kopie/przed-przywroceniem-${teraz().replaceAll(RegExp(r'[^0-9]'), '')}.db']);
+      baza.db.execute('VACUUM INTO ?', ['$kopie/przed-przywroceniem-${DateTime.now().microsecondsSinceEpoch}.db']);
+      final stare = Directory(kopie).listSync().whereType<File>().toList()..sort((a, b) => b.path.compareTo(a.path));
+      for (final f in stare.skip(3)) {
+        f.deleteSync();
+      }
       baza.zamknij();
       _baza = null;
-      for (final s in ['', '-wal', '-shm']) {
+      for (final s in ['-wal', '-shm']) {
         final f = File('$katalogDanych/${Baza.nazwaPliku}$s');
         if (f.existsSync()) f.deleteSync();
       }
       File(tmp).renameSync('$katalogDanych/${Baza.nazwaPliku}');
       _otworz();
-      // PIN i biometria należą do telefonu, nie do kopii – po przywróceniu ustawia się nowy PIN.
       baza.ustaw('pin_hash', '');
       sejf.wylaczBiometrie();
       try {
