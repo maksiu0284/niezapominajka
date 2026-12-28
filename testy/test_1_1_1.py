@@ -1,4 +1,5 @@
 """Zmiany z wersji 1.1.1: aktualizacja z 1.1.0, rodzaje wpisów i własne pola historii, karty, urlopy."""
+from app.config import APP_VERSION
 from app.db import SCHEMA_VERSION as db_wersja
 import datetime as dt
 import io
@@ -32,7 +33,7 @@ def test_aktualizacja_z_110(tmp_path):
         assert s.q("select module,kind,meter,cost from service_history order by id") == [
             ("machines", "opony", 900, 400.0), ("vehicles", "naprawa", 120000, 250.0)]
         assert s.q("select days from leave_limits") == [(26,)]
-        assert len(list((dane / "kopie").glob("*przed-1.1.2*"))) == 1
+        assert len(list((dane / "kopie").glob(f"*przed-{APP_VERSION}*"))) == 1
         # „Opony” znikają z listy maszyn, ale stary wpis zachowuje nazwę i da się go zmienić.
         c = Klient(s, "szef")
         assert "opony" in opcje(c.get("/m/vehicles/1/historia/nowy").text)
@@ -46,7 +47,7 @@ def test_aktualizacja_z_110(tmp_path):
         c.post("/panel/rodzaje", {"action": "delete", "module": "history_vehicles",
                                   "id": s.q("select id from history_kinds where module='vehicles' and key='naprawa'")[0][0]})
     with Serwer(dane) as s:  # kolejny start: bez nowej kopii i bez przywracania usuniętych rodzajów
-        assert len(list((dane / "kopie").glob("*przed-1.1.2*"))) == 1
+        assert len(list((dane / "kopie").glob(f"*przed-{APP_VERSION}*"))) == 1
         assert s.q("select count(*) from history_kinds where module='vehicles' and key='naprawa'") == [(0,)]
         assert s.q("select count(*) from service_history") == [(2,)]
 

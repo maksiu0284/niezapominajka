@@ -122,6 +122,7 @@ templates.env.globals.update(
     update_available=svc.update_available, REMOTE_MODES=config.REMOTE_MODES,
     lan_url=svc.lan_url, https_problem=lambda: svc.RUN["problem"],
     LEAVE_KINDS=config.LEAVE_KINDS, FILE_CATEGORIES=config.FILE_CATEGORIES, history_kinds=hist.kinds, SECTIONS={**config.MODULES, **config.HISTORY_SECTIONS},
+    reveal=lambda field, value: db.reveal(field, value),
     history_custom=lambda module: svc.custom_fields(hist.section(module)), HISTORY_RESULTS=config.HISTORY_RESULTS, METER=config.METER, HISTORY_MODULES=config.HISTORY_MODULES,
 )
 
@@ -664,7 +665,7 @@ async def login_code_post(request: Request):
     wait = _throttled(request)
     if wait:
         return render(request, "login_code.html", error=security.wait_message(wait))
-    counter = totp.verify(user["totp_secret"], form.get("code"), user["totp_last"])
+    counter = totp.verify(db.reveal("totp_secret", user["totp_secret"]), form.get("code"), user["totp_last"])
     if counter is None:
         _register_fail(user, request, "Nieprawidłowy kod logowania dwuetapowego")
         return render(request, "login_code.html", error="Nieprawidłowy kod. Sprawdź, czy czas w telefonie jest ustawiony automatycznie.")

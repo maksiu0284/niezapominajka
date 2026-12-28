@@ -5,7 +5,7 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime
 
-from . import config
+from . import config, sekrety
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -601,6 +601,9 @@ def init():
                 _upgrade_110(c)
             if version < 120:
                 _upgrade_120(c)
+            if os.environ.get("NIEZAPOMINAJKA_TEST_PRZERWIJ_MIGRACJE") == "1":
+                # Tylko testy: symulacja awarii w trakcie aktualizacji bazy (np. zanik prądu).
+                raise RuntimeError("Przerwana aktualizacja bazy (test).")
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         for k, v in config.DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
@@ -617,6 +620,7 @@ def init():
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('program_version',?)", (config.APP_VERSION,))
         # 1.0.2: konta nie są już blokowane po błędnych hasłach – zdejmujemy stare blokady.
         c.execute("UPDATE users SET locked_until=NULL, failed_attempts=0 WHERE locked_until IS NOT NULL OR failed_attempts<>0")
+    _init_secrets()
     # 1.0.2: klucz podpisu ciasteczek nie jest już potrzebny (sesje są na serwerze).
     try:
         (config.DATA_DIR / "klucz_sesji.txt").unlink(missing_ok=True)
@@ -629,10 +633,17 @@ def init():
 
 
 def get_settings():
-    return {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")}
+    """Ustawienia; sekrety (hasło SMTP, tokeny) są w bazie zaszyfrowane i tu odszyfrowywane."""
+    out = {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")}
+    for k in config.SECRET_SETTINGS:
+        if out.get(k):
+            out[k] = sekrety.decrypt(k, out[k])
+    return out
 
 
 def set_setting(key, value):
+    if key in config.SECRET_SETTINGS:
+        value = sekrety.encrypt(key, value)
     execute(
         "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (key, value),
@@ -641,4 +652,49 @@ def set_setting(key, value):
 
 def reveal(field, value):
     """Odczyt pola, które może być zaszyfrowane (szyfrowanie sekretów – app/sekrety.py)."""
-    return value
+    return sekrety.decrypt(field, value)
+
+
+def _has_encrypted(c):
+    return bool(c.execute("SELECT 1 FROM settings WHERE value LIKE 'enc:v1:%' UNION ALL "
+                          "SELECT 1 FROM users WHERE totp_secret LIKE 'enc:v1:%' OR calendar_token LIKE 'enc:v1:%' LIMIT 1").fetchone())
+
+
+def _init_secrets():
+    """Klucz szyfrujący i zaszyfrowanie sekretów zapisanych jawnie przez starsze wersje (od 1.2.0)."""
+    with tx() as c:
+        row = c.execute("SELECT value FROM settings WHERE key=?", (sekrety.FINGERPRINT_SETTING,)).fetchone()
+        stored = row[0] if row else None
+        fp, _created = sekrety.load(stored, allow_create=not stored and not _has_encrypted(c))
+        if not stored:
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (sekrety.FINGERPRINT_SETTING, fp))
+        changed = 0
+        for k in config.SECRET_SETTINGS:
+            r = c.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
+            if r and r[0] and not sekrety.is_encrypted(r[0]):
+                c.execute("UPDATE settings SET value=? WHERE key=?", (sekrety.encrypt(k, r[0]), k))
+                changed += 1
+        for u in c.execute("SELECT id, totp_secret, calendar_token FROM users").fetchall():
+            if u["totp_secret"] and not sekrety.is_encrypted(u["totp_secret"]):
+                c.execute("UPDATE users SET totp_secret=? WHERE id=?", (sekrety.encrypt("totp_secret", u["totp_secret"]), u["id"]))
+                changed += 1
+            if u["calendar_token"] and not sekrety.is_encrypted(u["calendar_token"]):
+                tok = u["calendar_token"]
+                c.execute("UPDATE users SET calendar_token=?, calendar_token_hash=? WHERE id=?",
+                          (sekrety.encrypt("calendar_token", tok), sekrety.token_hash(tok), u["id"]))
+                changed += 1
+        if changed:
+            # Sesje z poprzedniej wersji mogły mieć jawne dane (konfiguracja 2FA, kod odzyskiwania).
+            c.execute("DELETE FROM sessions")
+        scrubbed = c.execute("SELECT value FROM settings WHERE key='secrets_scrubbed'").fetchone()
+        need_scrub = changed or not scrubbed
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('secrets_scrubbed','1')")
+    if need_scrub:
+        # Stare jawne wartości mogły zostać w wolnych stronach pliku i w dzienniku WAL – przepisujemy bazę.
+        conn = connect()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()

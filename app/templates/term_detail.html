@@ -17,14 +17,14 @@
     <p class="row mt-2">{{ status(term.status_key) }}<span class="small" style="color:var(--s);font-weight:650">{{ term.left_label }}</span></p>
   </div>
   <div class="page-actions">
-    {% if term.status == "open" and P.notify %}<button class="btn btn-sms" type="button" data-notify="{{ term.id }}">{{ icon("sms") }}Powiadom</button>{% endif %}
-    {% if term.status == "open" and P.edit %}<a class="btn btn-primary" href="{{ here }}/wykonane">{{ icon("check") }}Wykonane</a>{% endif %}
-    {% if term.status == "done" and P.edit %}
+    {% if term.status == "open" and P.notify and level >= 1 %}<button class="btn btn-sms" type="button" data-notify="{{ term.id }}">{{ icon("sms") }}Powiadom</button>{% endif %}
+    {% if term.status == "open" and level >= 2 %}<a class="btn btn-primary" href="{{ here }}/wykonane">{{ icon("check") }}Wykonane</a>{% endif %}
+    {% if term.status == "done" and level >= 2 %}
     <form method="post" action="{{ here }}/przywroc" data-confirm="Cofnąć oznaczenie „wykonane”? Termin znów będzie otwarty.{% if entry %} Wpis w historii serwisowej zostanie usunięty, a jego pliki wrócą do terminu.{% endif %}" data-confirm-title="Cofnij wykonanie" data-confirm-ok="Cofnij">
       <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">{{ icon("undo") }}Cofnij wykonanie</button></form>
     {% endif %}
-    {% if P.edit %}<a class="btn" href="{{ here }}/edycja">{{ icon("edit") }}Edytuj</a>{% endif %}
-    {% if P.delete %}{{ confirm_delete(here ~ "/usun", "Usuń termin", "Usunąć termin „" ~ term.display_title ~ "” (" ~ (term.due_date|d) ~ ")? " ~ ("Wpis w historii serwisowej i dokumenty zostaną w karcie. " if entry else "") ~ "Tej operacji nie można cofnąć.") }}{% endif %}
+    {% if level >= 2 %}<a class="btn" href="{{ here }}/edycja">{{ icon("edit") }}Edytuj</a>{% endif %}
+    {% if P.delete and level >= 2 %}{{ confirm_delete(here ~ "/usun", "Usuń termin", "Usunąć termin „" ~ term.display_title ~ "” (" ~ (term.due_date|d) ~ ")? " ~ ("Wpis w historii serwisowej i dokumenty zostaną w karcie. " if entry else "") ~ "Tej operacji nie można cofnąć.") }}{% endif %}
   </div>
 </div>
 
@@ -69,8 +69,8 @@
 
   <aside class="card card-pad stack">
     <h2>{{ icon("clip") }} Załączniki</h2>
-    {{ file_list(attachments, P.delete, here) }}
-    {% if P.edit %}
+    {{ file_list(attachments, P.delete and level >= 2, here) }}
+    {% if level >= 2 %}
     <form method="post" action="/zalaczniki" enctype="multipart/form-data" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="module" value="{{ term.module }}">
       <input type="hidden" name="term_id" value="{{ term.id }}"><input type="hidden" name="back" value="{{ here }}">

@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from starlette.datastructures import UploadFile
 
-from . import access, config, db, importer, leave, notify, security, services as svc, sessions, totp
+from . import access, config, db, importer, leave, notify, security, sekrety, services as svc, sessions, totp
 from .main import _filtered_terms, app, ctx, reauth_error, require_export, templates, flash, form_data, go, int_or_none, load_user, owner_exists, render
 
 
@@ -91,7 +91,8 @@ async def twofa_enable(request: Request):
         return render(request, "twofa.html", c, setup={"secret": totp.pretty(secret), "qr": totp.qr_svg(uri), "uri": uri},
                       required=c.is_owner, enabled_globally=True,
                       errors=["Kod się nie zgadza. Wpisz aktualny 6-cyfrowy kod z aplikacji."])
-    db.execute("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?", (secret, counter, c.user["id"]))
+    db.execute("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?",
+               (sekrety.encrypt("totp_secret", secret), counter, c.user["id"]))
     request.session.pop("totp_setup", None)
     c.audit("twofa", None, "konto", c.user["id"], "Włączono logowanie dwuetapowe na własnym koncie")
     flash(request, "Logowanie dwuetapowe jest włączone. Przy następnym logowaniu program poprosi o kod z telefonu.")
@@ -172,7 +173,7 @@ def _without_leave_terms(terms):
 def calendar_feed(token: str):
     if len(token) < 20:
         raise HTTPException(404)
-    user = db.one("SELECT * FROM users WHERE calendar_token=? AND active=1", (token,))
+    user = db.one("SELECT * FROM users WHERE calendar_token_hash=? AND active=1", (sekrety.token_hash(token),))
     if not user:
         raise HTTPException(404)
     acc = access.Access(user)
@@ -198,7 +199,9 @@ def calendar_download(request: Request, widok: str = "all", modul: str = "", q: 
 async def calendar_token_new(request: Request):
     c = ctx(request)
     await form_data(request)
-    db.execute("UPDATE users SET calendar_token=? WHERE id=?", (secrets.token_urlsafe(24), c.user["id"]))
+    tok = secrets.token_urlsafe(24)
+    db.execute("UPDATE users SET calendar_token=?, calendar_token_hash=? WHERE id=?",
+               (sekrety.encrypt("calendar_token", tok), sekrety.token_hash(tok), c.user["id"]))
     c.audit("calendar", None, "konto", c.user["id"], "Utworzono nowy adres subskrypcji kalendarza")
     flash(request, "Utworzono nowy adres kalendarza. Poprzedni adres przestał działać.")
     return go("/profil#kalendarz")
@@ -208,7 +211,7 @@ async def calendar_token_new(request: Request):
 async def calendar_token_delete(request: Request):
     c = ctx(request)
     await form_data(request)
-    db.execute("UPDATE users SET calendar_token=NULL WHERE id=?", (c.user["id"],))
+    db.execute("UPDATE users SET calendar_token=NULL, calendar_token_hash=NULL WHERE id=?", (c.user["id"],))
     c.audit("calendar", None, "konto", c.user["id"], "Wyłączono subskrypcję kalendarza")
     flash(request, "Subskrypcja kalendarza wyłączona.")
     return go("/profil#kalendarz")

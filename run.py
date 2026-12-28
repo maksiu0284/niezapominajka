@@ -22,6 +22,9 @@ def parse_args():
     p.add_argument("--serwer", action="store_true", help="tryb serwera bez okna (np. usługa systemowa)")
     p.add_argument("--bez-przegladarki", action="store_true", help="nie otwieraj przeglądarki po starcie")
     p.add_argument("--wersja", action="store_true", help="pokaż wersję i zakończ")
+    p.add_argument("--odzyskaj-klucz", metavar="KOPIA.nzk", help="odzyskaj klucz szyfrujący z kopii zaszyfrowanej hasłem i zakończ")
+    p.add_argument("--nowy-klucz", action="store_true",
+                   help="ostateczność: nowy klucz szyfrujący, zaszyfrowane sekrety zostaną usunięte (trzeba je wpisać od nowa)")
     a = p.parse_args()
     if a.okno is None:
         a.okno = frozen and not a.serwer
@@ -47,6 +50,10 @@ def main():
     if args.wersja:
         print(f"{config.APP_NAME} {config.APP_VERSION}")
         return 0
+
+    if args.odzyskaj_klucz or args.nowy_klucz:
+        from app import klucz_cli
+        return klucz_cli.recover(args.odzyskaj_klucz) if args.odzyskaj_klucz else klucz_cli.reset()
 
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     # Wersja okienkowa exe nie ma konsoli – komunikaty trafiają do pliku dziennika.

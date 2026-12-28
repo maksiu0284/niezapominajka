@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Niezapominajka"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 APP_TAGLINE = "Przypominajka ważnych terminów w firmie"
 AUTHOR = "Maksymilian Staszewski"
 AUTHOR_EMAIL = "maksymilianstaszewski@gmail.com"

@@ -43,6 +43,8 @@ Name: "firewall"; Description: "Zezwól telefonom i innym komputerom w sieci fir
 ; Dane w %ProgramData%\Niezapominajka. Uprawnienia ustawia icacls w sekcji [Run]:
 ; tylko Administratorzy, SYSTEM i konto, które instaluje program (dawniej: wszyscy użytkownicy).
 Name: "{commonappdata}\Niezapominajka"
+; Od 1.2.0: klucz szyfrujący sekrety – osobny folder, poza danymi i kopiami (te same uprawnienia).
+Name: "{commonappdata}\Niezapominajka-klucz"
 
 [Files]
 Source: "..\..\dist-win\Niezapominajka\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -62,6 +64,7 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""N
 ; *S-1-5-32-544 = Administratorzy, *S-1-5-18 = SYSTEM (identyfikatory działają w każdej wersji językowej Windows).
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\Niezapominajka"" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F ""{username}"":(OI)(CI)M"; Flags: runhidden waituntilterminated; StatusMsg: "Ustawianie uprawnień folderu danych..."
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\Niezapominajka\*"" /reset /T /C /Q"; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\Niezapominajka-klucz"" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F ""{username}"":(OI)(CI)M"; Flags: runhidden waituntilterminated
 Filename: "{app}\Niezapominajka.exe"; Description: "Uruchom Niezapominajkę"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

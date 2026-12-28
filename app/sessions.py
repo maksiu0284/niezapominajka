@@ -10,7 +10,7 @@ import time
 from http.cookies import SimpleCookie
 from urllib.parse import urlparse
 
-from . import config, db
+from . import config, db, sekrety
 
 COOKIE = "niezapominajka_sid"
 OLD_COOKIES = ("niezapominajka_sesja",)  # ciasteczko podpisane z wersji 1.0.0–1.0.1
@@ -31,7 +31,8 @@ def _load(token):
     if not row or row["expires_at"] < _now():
         return None
     try:
-        return json.loads(row["data"] or "{}")
+        # Od 1.2.0 dane sesji (m.in. klucz 2FA w trakcie konfiguracji, kod odzyskiwania) są zaszyfrowane.
+        return json.loads(sekrety.decrypt("session", row["data"] or "") or "{}")
     except ValueError:
         return {}
 
@@ -47,7 +48,7 @@ def _save(token, data, scope):
            ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, data=excluded.data,
                 last_seen=excluded.last_seen, expires_at=excluded.expires_at, ip=excluded.ip,
                 user_agent=excluded.user_agent""",
-        (_hash(token), data.get("uid"), json.dumps(data, ensure_ascii=False, default=str),
+        (_hash(token), data.get("uid"), sekrety.encrypt("session", json.dumps(data, ensure_ascii=False, default=str)),
          db.now_str(), db.now_str(), exp, ip, ua),
     )
 

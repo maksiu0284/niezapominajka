@@ -13,7 +13,7 @@ import webbrowser
 
 import uvicorn
 
-from . import config, db, services as svc
+from . import config, db, sekrety, services as svc
 
 
 EXIT_NEWER_DATABASE = 3  # ten sam kod w niezapominajka.service (bez ponawiania startu)
@@ -89,6 +89,9 @@ def run_console(open_browser=False):
     except db.NewerDatabase as exc:
         print(exc, file=sys.stderr)
         return EXIT_NEWER_DATABASE
+    except sekrety.KeyProblem as exc:
+        print(exc, file=sys.stderr)
+        return sekrety.EXIT_KEY_PROBLEM
     print()
     for line in banner():
         print("  " + line)
@@ -144,6 +147,9 @@ def run_desktop(open_browser=True):
     except db.NewerDatabase as exc:
         _message(config.APP_NAME, str(exc))
         return EXIT_NEWER_DATABASE
+    except sekrety.KeyProblem as exc:
+        _message(config.APP_NAME, str(exc))
+        return sekrety.EXIT_KEY_PROBLEM
     t = threading.Thread(target=server.run, name="serwer", daemon=True)
     t.start()
     for _ in range(150):

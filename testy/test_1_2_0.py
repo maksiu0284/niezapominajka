@@ -159,3 +159,114 @@ def test_usterka_na_pulpicie_osoby_od_serwisu(f):
     op.post(f"/m/machines/{f.ids['m1']}/usterka", {"description": "Fikcyjny wyciek oleju", "meter": "1500"})
     html = f.wl.get("/").text
     assert "Nowe zgłoszenia usterek" in html
+
+
+# ---------------------------------------------------------------- migracje 1.0.2 / 1.1.0 / 1.1.2
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import zipfile
+
+from app.db import SCHEMA_VERSION
+from pomoc import PW, ROOT, Klient, Serwer, baza
+
+WT112 = ROOT.parent / "build" / "wt112"  # kod 1.1.2 do sprawdzenia powrotu (tylko na komputerze budowania)
+
+
+def _surowe(dane):
+    return b"".join(p.read_bytes() for p in dane.glob("niezapominajka.db*"))
+
+
+@pytest.mark.parametrize("wersja", ["1.0.2", "1.1.0", "1.1.2"])
+def test_migracja(tmp_path, wersja):
+    dane = baza(wersja, tmp_path / "dane")
+    przed = sqlite3.connect(dane / "niezapominajka.db")
+    terminy = przed.execute("select count(*) from terms").fetchone()[0]
+    konta = przed.execute("select username from users where role='user'").fetchall()
+    przed.close()
+    with Serwer(dane) as s:
+        assert s.q("pragma user_version") == [(SCHEMA_VERSION,)]
+        assert s.q("select count(*) from terms") == [(terminy,)]
+        assert s.q("select count(*) from terms where category_id is null and category<>'Urlop'")[0][0] == 0 or wersja == "1.0.2"
+        c = Klient(s, "szef")
+        assert c.get("/").status_code == 200
+        assert s.q("pragma integrity_check") == [("ok",)] and s.q("pragma foreign_key_check") == []
+        # Istniejące konta zachowują dotychczasowy dostęp do rodzajów i eksportu
+        for (login,) in konta:
+            uid = s.q("select id from users where username=?", login)[0][0]
+            moduly = s.q("select module from user_permissions where user_id=? and can_view=1", uid)
+            if moduly:
+                assert s.q("select count(*) from category_permissions where user_id=?", uid)[0][0] > 0
+                assert s.q("select level from user_access where user_id=? and key='export'", uid) == [(2,)]
+        if wersja == "1.1.2":
+            surowe = _surowe(dane)
+            for jawne in (b"FIKCYJNE-HASLO-SMTP-112", b"FIKCYJNY-TOKEN-SMS-112", b"_FC8YrNfm3VtyUO1QUpYW_Dyp8Cz0VxI"):
+                assert jawne not in surowe, jawne
+            # Stary adres kalendarza działa dalej (teraz zaszyfrowany i wyszukiwany po skrócie)
+            import httpx
+            r = httpx.get(f"http://127.0.0.1:{s.port}/kalendarz/_FC8YrNfm3VtyUO1QUpYW_Dyp8Cz0VxI.ics")
+            assert r.status_code == 200 and "BEGIN:VCALENDAR" in r.text
+    kopie = list((dane / "kopie").glob(f"*przed-1.2.0*"))
+    assert kopie, "brak kopii przed aktualizacją"
+    klucz = dane.parent / "dane-klucz" / "niezapominajka.klucz"
+    assert klucz.exists() and not any((dane).rglob("*.klucz"))
+
+
+def _start(dane, extra_env=None, python=sys.executable, cwd=ROOT):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NIEZAPOMINAJKA_")}
+    env.update(extra_env or {}, PYTHONIOENCODING="utf-8")
+    return subprocess.run([python, "-c", "import sys;sys.argv=['run.py'];"
+                           "from app import db;db.init();print('OK')"], cwd=cwd, env={**env, "NIEZAPOMINAJKA_DANE": str(dane)},
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_przerwana_migracja_i_powrot_z_kopii(tmp_path):
+    dane = baza("1.1.2", tmp_path / "dane")
+    r = _start(dane, {"NIEZAPOMINAJKA_TEST_PRZERWIJ_MIGRACJE": "1"})
+    assert r.returncode != 0 and "Przerwana aktualizacja" in r.stderr
+    con = sqlite3.connect(dane / "niezapominajka.db")
+    assert con.execute("pragma user_version").fetchone()[0] == 112  # baza nie oznaczona jako nowa
+    con.close()
+    # Ponowne uruchomienie kończy aktualizację
+    r = _start(dane)
+    assert r.returncode == 0, r.stderr
+    con = sqlite3.connect(dane / "niezapominajka.db")
+    assert con.execute("pragma user_version").fetchone()[0] == SCHEMA_VERSION
+    assert con.execute("select count(*) from category_permissions where user_id=(select id from users where username='ewa')"
+                       ).fetchone()[0] == con.execute("select count(*) from categories where module in ('vehicles','employees')").fetchone()[0]
+    con.close()
+    # Powrót: baza z kopii „przed-1.2.0” jest bazą 1.1.2 z jawnymi sekretami (dlatego panel proponuje jej usunięcie)
+    kopia = sorted((dane / "kopie").glob("*przed-1.2.0*"))[0]
+    stara = tmp_path / "powrot"
+    stara.mkdir()
+    with zipfile.ZipFile(kopia) as z:
+        z.extract("niezapominajka.db", stara)
+    con = sqlite3.connect(stara / "niezapominajka.db")
+    assert con.execute("pragma user_version").fetchone()[0] == 112
+    con.close()
+    py112 = ROOT.parent / "build" / "v112" / "bin" / "python"
+    if WT112.exists() and py112.exists():
+        r = _start(stara, python=str(py112), cwd=WT112)
+        assert r.returncode == 0, r.stderr
+
+
+def test_brak_klucza_czytelny_komunikat(tmp_path):
+    dane = baza("1.1.2", tmp_path / "dane")
+    assert _start(dane).returncode == 0
+    klucz = dane.parent / "dane-klucz"
+    schowek = tmp_path / "schowek"
+    shutil.move(str(klucz), schowek)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NIEZAPOMINAJKA_")}
+    r = subprocess.run([sys.executable, "run.py", "--serwer", "--port", "1", "--dane", str(dane)], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 4, (r.returncode, r.stderr)
+    assert "Brak pliku z kluczem" in r.stderr and "--odzyskaj-klucz" in r.stderr
+    assert not klucz.exists(), "program nie może po cichu utworzyć nowego klucza"
+    # Inny klucz – też odmowa
+    klucz.mkdir()
+    (klucz / "niezapominajka.klucz").write_text("QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=\n")
+    r = subprocess.run([sys.executable, "run.py", "--serwer", "--port", "1", "--dane", str(dane)], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 4 and "nie pasuje" in r.stderr

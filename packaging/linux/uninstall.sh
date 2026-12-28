@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Niezapominajka – odinstalowanie serwera. Dane w /var/lib/niezapominajka zostają,
+# Niezapominajka – odinstalowanie serwera. Dane w /var/lib/niezapominajka i klucz w /var/lib/niezapominajka-klucz zostają,
 # chyba że podasz --usun-dane.
 set -euo pipefail
 if [ "$(id -u)" -ne 0 ]; then echo "Uruchom przez sudo"; exit 1; fi
@@ -15,9 +15,9 @@ if [ -n "$PORT" ] && command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | 
   echo "Usunięto regułę zapory dla portu $PORT."
 fi
 if [ "${1:-}" = "--usun-dane" ]; then
-  rm -rf /var/lib/niezapominajka
+  rm -rf /var/lib/niezapominajka /var/lib/niezapominajka-klucz
   userdel niezapominajka 2>/dev/null || true
   echo "Usunięto program i dane."
 else
-  echo "Usunięto program. Dane zostały w /var/lib/niezapominajka."
+  echo "Usunięto program. Dane zostały w /var/lib/niezapominajka, klucz szyfrujący w /var/lib/niezapominajka-klucz."
 fi

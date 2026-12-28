@@ -58,7 +58,7 @@
     <div class="card card-pad stack" id="kalendarz">
       <h2>{{ icon("calendar") }} Kalendarz w telefonie</h2>
       {% if user.calendar_token %}
-      {% set cal_url = public_base() ~ "/kalendarz/" ~ user.calendar_token ~ ".ics" %}
+      {% set cal_url = public_base() ~ "/kalendarz/" ~ reveal("calendar_token", user.calendar_token) ~ ".ics" %}
       <p class="small">Dodaj ten adres w kalendarzu jako subskrypcję – terminy będą się aktualizować same. Nie udostępniaj go innym.</p>
       <div class="code-box small-code" id="cal-url">{{ cal_url }}</div>
       <div class="row">
