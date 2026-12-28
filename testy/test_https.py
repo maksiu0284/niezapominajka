@@ -458,9 +458,10 @@ for p in sorted(config.BACKUP_DIR.glob('kopia-*.nzk')):
                 znalezione += [(str(p.relative_to(root.parent)), x) for x in _szukaj(marks, p.read_bytes())]
     znalezione += [("log serwera", x) for x in _szukaj(marks, s.log.read_bytes())]
     assert not znalezione, znalezione
-    # prawa plików kluczy: tylko dla programu
-    for n in ("urzad.key", "serwer.key"):
-        assert (dane / "https" / n).stat().st_mode & 0o077 == 0, n
+    # prawa plików kluczy: tylko dla programu (na Windows chronią je uprawnienia folderu danych, nie bity trybu)
+    if os.name != "nt":
+        for n in ("urzad.key", "serwer.key"):
+            assert (dane / "https" / n).stat().st_mode & 0o077 == 0, n
 
 
 # ---------------------------------------------------------------- awarie (kolejne restarty na tych samych danych)

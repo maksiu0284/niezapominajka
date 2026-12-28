@@ -1,5 +1,6 @@
 """Poprawki 1.2.0 po próbie właściciela (28 grudnia 2026): rodzaje spraw, kod QR i klucz 2FA, wyjście z konfiguracji
 2FA, daty, Tailscale, dziennik, potwierdzanie, uprawnienia po odebraniu modułu, pulpit. Dane wyłącznie fikcyjne."""
+import os
 import re
 import time
 
@@ -124,8 +125,11 @@ def test_daty_tailscale_dziennik(tmp_path):
     assert services.fmt_datetime("2026-12-28 16:16:05") == "28.12.2026 16:16"
     assert services.fmt_datetime("2026-12-28") == "28.12.2026"
     r = extra.tailscale_explain(1, "Access denied: serve config denied", "on")
-    assert not r["ok"] and r["cmd"].startswith("sudo tailscale set --operator=") and "denied" in r["details"]
-    assert "operatorem" in r["text"]
+    if os.name == "nt":  # Windows: polecenie w Wierszu poleceń uruchomionym jako administrator
+        assert not r["ok"] and r["cmd"].startswith("tailscale serve --bg ") and "administrator" in r["text"]
+    else:
+        assert not r["ok"] and r["cmd"].startswith("sudo tailscale set --operator=") and "operatorem" in r["text"]
+    assert "denied" in r["details"]
     assert extra.tailscale_explain(0, "", "on")["ok"]
     with Serwer(baza("1.1.2", tmp_path / "dane")) as s:
         c = Klient(s, "szef")
