@@ -38,7 +38,7 @@ def _is_ours():
             with urllib.request.urlopen(f"{scheme}://127.0.0.1:{config.PORT}/manifest.webmanifest", timeout=2, context=ctx) as r:
                 svc.RUN["scheme"] = scheme
                 return config.APP_NAME.encode() in r.read(4000)
-        except Exception:  # nosec B112 – brak odpowiedzi po HTTP, próbujemy HTTPS
+        except Exception:  # nosec B112
             continue
     return False
 
