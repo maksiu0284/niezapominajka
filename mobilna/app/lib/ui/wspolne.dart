@@ -261,10 +261,14 @@ class Formularz extends StatelessWidget {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
-            child: ListView(
+            // Wszystkie pola budowane od razu (formularze są krótkie): walidacja i czytniki ekranu widzą całość.
+            child: SingleChildScrollView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-              children: [for (final d in dzieci) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: d)],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [for (final d in dzieci) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: d)],
+              ),
             ),
           ),
         ),
