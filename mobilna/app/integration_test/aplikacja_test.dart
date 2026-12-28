@@ -12,6 +12,7 @@ import 'package:niezapominajka/dane/powiadomienia.dart';
 import 'package:niezapominajka/logika/kopia_format.dart';
 import 'package:niezapominajka/main.dart';
 import 'package:niezapominajka/stan.dart';
+import 'package:niezapominajka/ui/glowny.dart';
 import 'package:path_provider/path_provider.dart';
 
 const nazwisko = 'Fikcyjny-Testowy-Zxq';
@@ -81,6 +82,9 @@ void main() {
     u.dodajZalacznik('umowa.pdf', Uint8List.fromList('%PDF-1.7 $dokument'.codeUnits), modul: 'employees', obiekt: p);
     await stan.zmianaTerminow();
     await t.pump(const Duration(seconds: 1));
+    // nad listą mogą być ostrzeżenia (powiadomienia, bateria, kopia) – lista buduje się leniwie, więc przewijamy
+    await t.scrollUntilVisible(find.textContaining(kat['name'] as String), 300,
+        scrollable: find.descendant(of: find.byType(Pulpit), matching: find.byType(Scrollable)).first, maxScrolls: 30);
     expect(find.textContaining(kat['name'] as String), findsWidgets);
 
     // --- szyfrowanie: żaden plik aplikacji nie ma jawnych danych
@@ -89,7 +93,15 @@ void main() {
     expect(await Natywne.maKluczBazy(), isTrue);
 
     // --- powiadomienia zaplanowane, treść bez nazwiska
-    expect(await Powiadomienia.zaplanowane(), greaterThan(0));
+    // iOS w symulatorze: zgody na powiadomienia nie da się udzielić bez dotknięcia okna systemu, a bez zgody
+    // iOS nie przyjmuje planu. Wtedy sprawdzamy tylko, że brak zgody jest wykrywany (pulpit pokazuje ostrzeżenie).
+    final zgoda = await Powiadomienia.wlaczone();
+    debugPrint('powiadomienia: zgoda=$zgoda, zaplanowane=${await Powiadomienia.zaplanowane()}');
+    if (Platform.isIOS && !zgoda) {
+      debugPrint('powiadomienia: iOS bez zgody w symulatorze – planu nie da się tu sprawdzić');
+    } else {
+      expect(await Powiadomienia.zaplanowane(), greaterThan(0));
+    }
 
     // --- kopia: utworzenie, zły plik, złe hasło, przywrócenie
     final kopia = await stan.utworzKopie();

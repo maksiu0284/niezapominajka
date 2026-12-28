@@ -107,7 +107,9 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
       - name: Test na symulatorze
-        run: flutter test integration_test --dart-define=NZK_TEST=true -d "$UDID" --reporter expanded 2>&1 | tee raport-symulatora.txt
+        run: |
+          set -o pipefail
+          flutter test integration_test --dart-define=NZK_TEST=true -d "$UDID" --reporter expanded 2>&1 | tee raport-symulatora.txt
       - name: Brak połączeń sieciowych w kodzie aplikacji
         run: |
           APP=$(find build/ios/iphonesimulator -name "Runner.app" -maxdepth 2 | head -1)
