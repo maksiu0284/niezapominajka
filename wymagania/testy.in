@@ -3,3 +3,5 @@ pytest
 httpx
 pip-audit
 bandit
+playwright
+zxing-cpp

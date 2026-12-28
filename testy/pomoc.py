@@ -99,5 +99,12 @@ class Klient:
         return self._wynik(self.c.post(url, data={"csrf": self.tok, **(dane or {})}, files=files), code)
 
 
+def klucz_2fa(html):
+    """Klucz TOTP ze strony konfiguracji 2FA (grupy po 4 znaki w osobnych elementach, bez spacji w tekście)."""
+    m = re.search(r'id="totp-key"[^>]*>(.*?)</div>', html, re.S)
+    assert m, "brak klucza 2FA na stronie"
+    return re.sub(r"<[^>]+>|\s", "", m[1])
+
+
 def ok(opis, warunek):
     assert warunek, opis

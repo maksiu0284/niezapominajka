@@ -21,7 +21,7 @@ import httpx
 import pytest
 
 from atak import adres_lan, wolny_port
-from pomoc import PAKIET, PW, PYTHON, ROOT, Klient, Serwer, baza
+from pomoc import PAKIET, PW, PYTHON, ROOT, Klient, Serwer, baza, klucz_2fa
 
 LAN = adres_lan()
 pytestmark = pytest.mark.skipif(not LAN, reason="brak adresu sieciowego innego niż 127.0.0.1")
@@ -60,7 +60,7 @@ def wlasciciel_2fa(s):
     c.get("/panel/ustawienia")
     c.post("/panel/ustawienia/bezpieczenstwo", {"twofa_enabled": "1", "confirm_password": PW})
     r = c.get("/profil/2fa")
-    secret = re.search(r'id="totp-key">([^<]+)<', r.text)[1].replace(" ", "")
+    secret = klucz_2fa(r.text)
     c.post("/profil/2fa/wlacz", {"code": totp.code_at(secret, int(time.time()) // 30)})
     assert s.q("select totp_enabled from users where username='szef'") == [(1,)]
     return c, secret
