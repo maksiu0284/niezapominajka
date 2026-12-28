@@ -4,6 +4,7 @@ Wszystkie dane są zmyślone. Hasła losujemy przy każdym uruchomieniu. Scenari
 1.1.2 (pola z 1.2.0 są wtedy ignorowane) i na 1.2.0, dzięki czemu test pokazuje znane braki starej wersji.
 """
 import base64
+import os
 import re
 import secrets
 import string
@@ -16,6 +17,31 @@ import httpx
 from pomoc import ROOT, Serwer
 
 LITERY = string.ascii_letters + string.digits
+
+# Tryb HTTPS testów ataku (rozdział 7 przez bezpośredni HTTPS):
+#   NIEZAPOMINAJKA_TEST_HTTPS=1   – program dostaje lokalny urząd i wszystkie próby idą przez https://…:PORT_HTTPS
+#   NIEZAPOMINAJKA_TEST_ADRES=lan – program słucha w sieci, a klient łączy się z adresu sieciowego (nie 127.0.0.1)
+TRYB_HTTPS = os.environ.get("NIEZAPOMINAJKA_TEST_HTTPS") == "1"
+ADRES_LAN = os.environ.get("NIEZAPOMINAJKA_TEST_ADRES") == "lan"
+HTTPS = {"port": None, "ca": None}
+
+
+def adres_lan():
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+        except OSError:
+            return None
+    return None if ip.startswith("127.") else ip
+
+
+def wolny_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def haslo():
@@ -39,8 +65,15 @@ def png_ze_znacznikiem(tekst):
 class Przegladarka:
     """Klient HTTP z obsługą tokenu CSRF z ostatniej strony."""
 
-    def __init__(self, port, host="127.0.0.1", headers=None):
-        self.c = httpx.Client(base_url=f"http://{host}:{port}", follow_redirects=True, timeout=60, headers=headers or {})
+    def __init__(self, port, host="127.0.0.1", headers=None, https=None):
+        https = TRYB_HTTPS if https is None else https
+        if https and HTTPS["port"]:
+            import ssl
+            ctx = ssl.create_default_context(cafile=str(HTTPS["ca"]))  # pełna weryfikacja certyfikatu i nazwy
+            self.c = httpx.Client(base_url=f"https://{host}:{HTTPS['port']}", follow_redirects=True, timeout=60,
+                                  headers=headers or {}, verify=ctx)
+        else:
+            self.c = httpx.Client(base_url=f"http://{host}:{port}", follow_redirects=True, timeout=60, headers=headers or {})
         self.tok = None
 
     def _csrf(self, r):
@@ -76,6 +109,9 @@ class Firma:
     def __init__(self, dane, host="127.0.0.1"):
         self.dane = Path(dane)
         self.host = host
+        self.klient_host = "127.0.0.1"
+        if ADRES_LAN and adres_lan():
+            self.host, self.klient_host = "0.0.0.0", adres_lan()
         self.z = {k: znacznik(k) for k in ("firma", "polisa", "polisa_nr", "ac", "koszt_opis", "notatka", "zwolnienie",
                                            "urlop", "zalacznik", "zalacznik_nazwa", "zdjecie", "smtp", "token", "bramka",
                                            "podatek", "udt", "usterka", "przeglad")}
@@ -84,6 +120,16 @@ class Firma:
 
     # ------------------------------------------------------------ budowa
     def __enter__(self):
+        if TRYB_HTTPS:
+            import subprocess
+            import sys
+            from pomoc import PAKIET, PYTHON
+            HTTPS["port"] = wolny_port()
+            self.dane.mkdir(parents=True, exist_ok=True)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("NIEZAPOMINAJKA_")}
+            subprocess.run([PYTHON, "run.py", "--dane", str(self.dane), "--host", self.host, "--https", "wlacz",
+                            "--port-https", str(HTTPS["port"])], cwd=PAKIET, env=env, check=True, capture_output=True)
+            HTTPS["ca"] = self.dane / "https" / "urzad.crt"
         self.s = Serwer(self.dane, host=self.host).__enter__()
         try:
             self._buduj()
@@ -96,6 +142,7 @@ class Firma:
         self.s.__exit__()
 
     def nowa(self, **kw):
+        kw.setdefault("host", self.klient_host)
         return Przegladarka(self.s.port, **kw)
 
     def _kod_instalacyjny(self):

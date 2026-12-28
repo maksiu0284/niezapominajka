@@ -22,7 +22,7 @@ REGULY = {
     "/pomoc": "pub", "/o-programie": "pub", "/logowanie": "pub", "/logowanie/kod": "pub", "/odzyskiwanie": "pub",
     "/kreator": "pub", "/kreator/firma": "pub", "/kreator/wlasciciel": "pub", "/kreator/zakoncz": "pub",
     "/kreator/kod.txt": "pub", "/kod-odzyskiwania.txt": "pub", "/wyloguj": "log", "/kalendarz/{token}.ics": "tok",
-    "/https/ca.crt": "pub",
+    "/https/ca.crt": "pub", "/https": "pub",
 }
 LOG_PREFIX = ("/m/", "/terminy", "/zalaczniki", "/zdjecie/", "/api/", "/eksport/", "/profil", "/zmien-haslo", "/urlopy",
               "/historia/", "/zgloszenia", "/potwierdz")

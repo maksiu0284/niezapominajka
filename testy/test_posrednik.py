@@ -127,7 +127,7 @@ def test_klient_z_sieci_lan_i_falszywe_naglowki(firma):
     lan = adres_lan()
     if not lan:
         pytest.skip("brak adresu sieciowego innego niż 127.0.0.1")
-    k = Przegladarka(firma.s.port, host=lan, headers={"X-Forwarded-For": "127.0.0.1",
+    k = Przegladarka(firma.s.port, host=lan, https=False, headers={"X-Forwarded-For": "127.0.0.1",
                                                        "X-Forwarded-Proto": "https"})
     r = k.get("/logowanie")
     assert r.status_code == 200
@@ -156,7 +156,7 @@ def test_posrednik_https(firma, tmp_path):
         ctx = ssl.create_default_context(cafile=str(cert))
 
         def klient(headers=None):
-            k = Przegladarka(p.port)
+            k = Przegladarka(p.port, https=False)
             k.c = httpx.Client(base_url=f"https://127.0.0.1:{p.port}", follow_redirects=True, timeout=60,
                                verify=ctx, headers={"Host": NAZWA, **(headers or {})})
             return k
