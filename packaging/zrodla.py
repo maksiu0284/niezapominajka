@@ -12,12 +12,12 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRS = {"app", "testy", "packaging", ".github"}
+DIRS = {"app", "testy", "packaging", ".github", "wymagania"}
 FILES = {".gitignore", "CHANGELOG.md", "LICENSE", "README.md", "PUBLIKACJA.md", "WYDANIE.md", "pytest.ini", "run.py",
-         "requirements.txt", "requirements-desktop.txt", "start.bat", "start.sh", "wydaj-wersje.sh", "opublikuj-wersje.sh"}
+         "requirements.txt", "SECURITY.md", "start.bat", "start.sh", "wydaj-wersje.sh", "opublikuj-wersje.sh"}
 EXT = {".py", ".js", ".css", ".html", ".png", ".svg", ".ico", ".webmanifest", ".json", ".sh", ".yml", ".iss", ".spec", ".bat",
-       ".txt", ".desktop", ".service", ".sql", ".woff2", ".md"}
-BAD = {"dane", "kopie", "zalaczniki", "certyfikaty", "niezapominajka.db"}
+       ".txt", ".in", ".desktop", ".service", ".sql", ".woff2", ".md"}
+BAD = {"dane", "dane-klucz", "kopie", "zalaczniki", "certyfikaty", "niezapominajka.db"}
 SECRET = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{32,}|github_pat_[A-Za-z0-9_]{40,}")
 
 

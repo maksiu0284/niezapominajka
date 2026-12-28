@@ -1,4 +1,0 @@
--r requirements.txt
-pystray==0.19.5; sys_platform == "win32"
-pillow==13.0.0; sys_platform == "win32"
-six==1.17.0; sys_platform == "win32"

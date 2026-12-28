@@ -1,0 +1,2 @@
+# B404/B603/B607: program świadomie uruchamia tailscale/xdg-open z listą argumentów (bez powłoki).
+skips: ['B404', 'B603', 'B607']

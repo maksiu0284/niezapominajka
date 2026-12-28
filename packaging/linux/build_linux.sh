@@ -6,13 +6,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:-$ROOT/dist}"
 VER="$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' "$ROOT/app/config.py")"
-PBS_URL="${PBS_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz}"
+# Python 3.15.3 (python-build-standalone 20261215) – ta sama wersja co w paczkach Windows.
+PBS_SHA256="${PBS_SHA256:-8b24d2ebd7326059c68fabc9101526523421fc54b3a56e89e77b113111677da5}"
+PBS_URL="${PBS_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz}"
 AIT_URL="${AIT_URL:-https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage}"
 WORK="$ROOT/build/linux"
 mkdir -p "$WORK" "$OUT"
 OUT="$(cd "$OUT" && pwd)"   # pełna ścieżka – skrypt dalej zmienia katalog
 cd "$WORK"
 [ -f pbs.tgz ] || curl -fL -o pbs.tgz "$PBS_URL"
+echo "$PBS_SHA256  pbs.tgz" | sha256sum -c - || { echo "Zła suma kontrolna Pythona"; rm -f pbs.tgz; exit 1; }
 [ -f appimagetool ] || { curl -fL -o appimagetool "$AIT_URL"; chmod +x appimagetool; }
 
 copy_app() {  # $1 = katalog docelowy
@@ -25,7 +28,7 @@ make_python() {  # $1 = katalog docelowy python
   rm -rf "$1"; mkdir -p "$(dirname "$1")"
   tar -xzf pbs.tgz -C "$(dirname "$1")"
   [ "$(basename "$1")" = python ] || mv "$(dirname "$1")/python" "$1"
-  "$1/bin/python3" -m pip install --no-cache-dir --disable-pip-version-check -q -r "$ROOT/requirements.txt"
+  "$1/bin/python3" -m pip install --no-cache-dir --disable-pip-version-check -q --require-hashes -r "$ROOT/requirements.txt"
   rm -rf "$1/lib/python3."*/test "$1/lib/python3."*/idlelib "$1/lib/python3."*/ensurepip
   find "$1" -name __pycache__ -type d -prune -exec rm -rf {} +
 }
