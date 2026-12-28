@@ -20,10 +20,10 @@ Gotowe pliki są na stronie [Releases](https://github.com/maksiu0284/niezapomina
 
 | Plik | Dla kogo |
 |---|---|
-| `Niezapominajka-1.1.2-instalator.exe` | Windows 10/11, zalecany. Dodaje skrót, autostart i regułę zapory |
-| `Niezapominajka-1.1.2-przenosna.exe` | Windows bez instalacji, np. do testów albo na pendrive |
-| `Niezapominajka-1.1.2-x86_64.AppImage` | Linux z pulpitem (Ubuntu, Debian, Mint, Fedora) |
-| `niezapominajka-1.1.2-linux-serwer.tar.gz` | Linux bez pulpitu: serwer z usługą systemd |
+| `Niezapominajka-1.2.0-instalator.exe` | Windows 10/11, zalecany. Dodaje skrót, autostart i regułę zapory |
+| `Niezapominajka-1.2.0-przenosna.exe` | Windows bez instalacji, np. do testów albo na pendrive |
+| `Niezapominajka-1.2.0-x86_64.AppImage` | Linux z pulpitem (Ubuntu, Debian, Mint, Fedora) |
+| `niezapominajka-1.2.0-linux-serwer.tar.gz` | Linux bez pulpitu: serwer z usługą systemd |
 | kod źródłowy | dowolny system z Pythonem 3.10 lub nowszym |
 
 Pliki exe nie mają podpisu cyfrowego. Przy pierwszym uruchomieniu Windows SmartScreen może pokazać ostrzeżenie „System Windows ochronił ten komputer”. Kliknij wtedy „Więcej informacji”, a potem „Uruchom mimo to”.
@@ -32,7 +32,7 @@ Pliki exe nie mają podpisu cyfrowego. Przy pierwszym uruchomieniu Windows Smart
 
 ### Windows – instalator
 
-1. Uruchom `Niezapominajka-1.1.2-instalator.exe`. Instalator wymaga uprawnień administratora.
+1. Uruchom `Niezapominajka-1.2.0-instalator.exe`. Instalator wymaga uprawnień administratora.
 2. Zaznacz opcje:
    - skrót na pulpicie;
    - uruchamianie po zalogowaniu (zalecane na komputerze-serwerze);
@@ -48,13 +48,13 @@ Program instaluje się w `C:\Program Files\Niezapominajka`, a dane trzyma w `C:\
 
 ### Windows – wersja przenośna
 
-Skopiuj `Niezapominajka-1.1.2-przenosna.exe` do wybranego folderu, np. `C:\Niezapominajka`, i uruchom. Dane powstaną w podfolderze `dane` obok pliku. Jeśli telefony mają się łączyć, dodaj ręcznie regułę zapory (zob. „Zapora sieciowa”).
+Skopiuj `Niezapominajka-1.2.0-przenosna.exe` do wybranego folderu, np. `C:\Niezapominajka`, i uruchom. Dane powstaną w podfolderze `dane` obok pliku. Jeśli telefony mają się łączyć, dodaj ręcznie regułę zapory (zob. „Zapora sieciowa”).
 
 ### Linux – AppImage
 
 ```bash
-chmod +x Niezapominajka-1.1.2-x86_64.AppImage
-./Niezapominajka-1.1.2-x86_64.AppImage
+chmod +x Niezapominajka-1.2.0-x86_64.AppImage
+./Niezapominajka-1.2.0-x86_64.AppImage
 ```
 
 Otworzy się małe okno z adresem programu i przyciskami, a w przeglądarce otworzy się Niezapominajka. Zamknięcie okna zatrzymuje program. Dane są w `~/.local/share/niezapominajka`.
@@ -62,7 +62,7 @@ Otworzy się małe okno z adresem programu i przyciskami, a w przeglądarce otwo
 Jeśli system zgłasza brak FUSE, zainstaluj `libfuse2` (Ubuntu 22.04: `sudo apt install libfuse2`; Ubuntu 24.04 i nowsze: `sudo apt install libfuse2t64`). Możesz też uruchomić program bez FUSE:
 
 ```bash
-./Niezapominajka-1.1.2-x86_64.AppImage --appimage-extract-and-run
+./Niezapominajka-1.2.0-x86_64.AppImage --appimage-extract-and-run
 ```
 
 ### Linux – serwer (bez pulpitu)
@@ -70,10 +70,12 @@ Jeśli system zgłasza brak FUSE, zainstaluj `libfuse2` (Ubuntu 22.04: `sudo apt
 Paczka zawiera własnego Pythona, więc niczego nie trzeba doinstalowywać.
 
 ```bash
-tar -xzf niezapominajka-1.1.2-linux-serwer.tar.gz
-cd niezapominajka-1.1.2-linux-serwer
+tar -xzf niezapominajka-1.2.0-linux-serwer.tar.gz
+cd niezapominajka-1.2.0-linux-serwer
 sudo ./install.sh            # albo: sudo ./install.sh --port 8080
 ```
+
+Gdy telefony łączą się tylko przez Tailscale Serve, użyj `sudo ./install.sh --tylko-lokalnie` (program słucha wtedy tylko na 127.0.0.1). `--cala-siec` przywraca dostęp z sieci firmowej. Usługa działa z ograniczeniami systemd (bez dostępu do katalogów domowych, tylko własny folder danych i klucza).
 
 Skrypt instaluje program w `/opt/niezapominajka`, a dane trzyma w `/var/lib/niezapominajka`. Tworzy też użytkownika systemowego `niezapominajka`, usługę `niezapominajka.service` i, jeśli działa ufw, regułę zapory.
 
@@ -250,7 +252,7 @@ Osoby, rejestracje i numery inwentarzowe, które już są w programie, są pomij
 
 Sprawdzanie aktualizacji jest domyślnie wyłączone. Włączysz je w Panelu właściciela → Ustawienia → Bezpieczeństwo i aktualizacje. Program raz dziennie sprawdza wtedy na GitHubie, czy jest nowsza wersja, i pokazuje właścicielom pasek z linkiem. Wysyła tylko zapytanie o numer wersji, bez danych firmy.
 
-Aktualizacja polega na zainstalowaniu nowszej wersji na starą. Dane zostają. Gdy nowa wersja zmienia budowę bazy, program najpierw sam tworzy kopię zapasową, np. z dopiskiem „przed-1.1.2”. Po zainstalowaniu innej wersji wszyscy logują się ponownie.
+Aktualizacja polega na zainstalowaniu nowszej wersji na starą. Dane zostają. Gdy nowa wersja zmienia budowę bazy, program najpierw sam tworzy kopię zapasową, np. z dopiskiem „przed-1.2.0”. Po zainstalowaniu innej wersji wszyscy logują się ponownie.
 
 Nie instaluj starszej wersji na nowszej. Od wersji 1.1.2 program nie otworzy bazy z nowszej wersji i niczego w niej nie zmieni, tylko pokaże komunikat.
 
@@ -258,32 +260,49 @@ Nie instaluj starszej wersji na nowszej. Od wersji 1.1.2 program nie otworzy baz
 
 | Plik / folder | Zawartość |
 |---|---|
-| `niezapominajka.db` | baza danych (SQLite) |
-| `zalaczniki/` | pliki i zdjęcia dodane do terminów (do 25 MB na plik) |
-| `kopie/` | kopie zapasowe ZIP (14 automatycznych + ręczne) |
+| `niezapominajka.db` | baza danych (SQLite); hasła powiadomień i klucze 2FA są w niej zaszyfrowane |
+| `zalaczniki/` | pliki i zdjęcia dodane do terminów i zgłoszeń usterek (do 25 MB na plik) |
+| `kopie/` | kopie zapasowe: `.nzk` zaszyfrowane hasłem albo `.zip` bez hasła (14 automatycznych + ręczne) |
+| `kod-instalacyjny.txt` | kod do kreatora pierwszego uruchomienia; znika po utworzeniu właściciela |
 | `niezapominajka.log` | dziennik techniczny wersji okienkowej |
 
-Gdzie jest folder danych:
+Gdzie jest folder danych i folder klucza:
 
-| Wersja | Folder |
-|---|---|
-| instalator Windows | `C:\ProgramData\Niezapominajka` |
-| exe przenośny | `dane` obok pliku exe |
-| AppImage | `~/.local/share/niezapominajka` |
-| serwer Linux | `/var/lib/niezapominajka` |
-| źródła | `dane` obok `run.py` |
+| Wersja | Folder danych | Folder klucza |
+|---|---|---|
+| instalator Windows | `C:\ProgramData\Niezapominajka` | `C:\ProgramData\Niezapominajka-klucz` |
+| exe przenośny | `dane` obok pliku exe | `dane-klucz` obok pliku exe |
+| AppImage | `~/.local/share/niezapominajka` | `~/.local/share/niezapominajka-klucz` |
+| serwer Linux | `/var/lib/niezapominajka` | `/var/lib/niezapominajka-klucz` |
+| źródła | `dane` obok `run.py` | `dane-klucz` obok `run.py` |
 
-Program robi kopię raz na dobę. Właściciel może też zrobić i pobrać kopię w Panelu właściciela → Kopie zapasowe. Co jakiś czas skopiuj pliki z `kopie/` na inny nośnik.
+Inne miejsce klucza można wskazać zmienną `NIEZAPOMINAJKA_KLUCZ`. Klucz szyfruje hasło poczty, token SMSAPI, hasło bramki SMS, klucze 2FA i adresy kalendarza. Bez niego program nie wystartuje i powie, co zrobić. Klucz jest celowo poza folderem danych: sama kopia folderu danych nie wystarcza do odczytania tych haseł.
 
-**Uwaga:** baza zawiera hasło do poczty, token SMSAPI i hasło bramki SMS. Kopie zapasowe zawierają je również. Kopie z wersji 1.1.2 i nowszych nie zawierają sesji zalogowanych osób. Trzymaj kopie w bezpiecznym miejscu i nie wysyłaj ich nikomu.
+**Kopie zapasowe.** Program robi kopię raz na dobę i sprawdza ją od razu po utworzeniu. W Panelu właściciela → Kopie zapasowe:
 
-**Przywracanie kopii:**
+- ustaw **hasło kopii** (co najmniej 12 znaków) – kopie powstają wtedy jako zaszyfrowane pliki `.nzk` i zawierają klucz. Hasła nie da się odzyskać; zapisz je poza komputerem,
+- wskaż **drugi folder** (np. dysk USB albo udział sieciowy) – program zapisze tam kopię zaszyfrowaną,
+- ustaw, po ilu dniach bez udanej kopii pokazać alert,
+- pobierz kopię (wymaga ponownego podania hasła i kodu 2FA; pobranie trafia do alertów).
 
-1. Zatrzymaj program.
-2. Przenieś obecny folder danych w bezpieczne miejsce.
-3. Utwórz pusty folder danych i rozpakuj do niego ZIP. Pojawią się `niezapominajka.db` i `zalaczniki/`. Po przywróceniu wszyscy logują się ponownie.
-4. Na serwerze Linux oddaj pliki użytkownikowi programu, inaczej program ich nie otworzy: `sudo chown -R niezapominajka:niezapominajka /var/lib/niezapominajka`.
-5. Uruchom program (na serwerze: `sudo systemctl start niezapominajka`).
+Kopie `.zip` bez hasła, w tym kopia „przed-1.2.0”, zawierają jawne hasła powiadomień. Panel je oznacza – zaszyfruj je przyciskiem „Zaszyfruj” albo usuń. Kopie z 1.1.2 i nowszych nie zawierają sesji zalogowanych osób.
+
+**Przywracanie kopii z panelu:** Panel → Kopie zapasowe → „Przywróć” przy kopii albo „Przywróć z pliku”. Program pokazuje podgląd (data, wersja, liczba terminów i plików), prosi o hasło konta i hasło kopii, robi kopię obecnego stanu, a po błędzie wraca do niej. Na czas przywracania inne osoby widzą komunikat o przerwie, a potem wszyscy logują się ponownie. Kopie uszkodzone, z nowszej wersji albo z niedozwolonymi ścieżkami są odrzucane.
+
+**Gdy zaginął klucz** (np. po przeniesieniu samego folderu danych):
+
+```bash
+# odzyskanie klucza z kopii zaszyfrowanej (zapyta o hasło kopii)
+./run.py --odzyskaj-klucz dane/kopie/KOPIA.nzk
+# ostateczność: nowy klucz; zapisane hasła powiadomień i 2FA trzeba wpisać od nowa
+./run.py --nowy-klucz
+```
+
+Exe i AppImage przyjmują te same opcje. Na serwerze Linux: `sudo -u niezapominajka /opt/niezapominajka/python/bin/python3 /opt/niezapominajka/app/run.py --dane /var/lib/niezapominajka --odzyskaj-klucz PLIK.nzk`.
+
+**Przywracanie ręczne** (gdy program nie startuje): zatrzymaj program, przenieś obecny folder danych w bezpieczne miejsce, utwórz pusty folder i rozpakuj do niego kopię `.zip` (kopię `.nzk` przywróć z panelu na świeżej instalacji albo odzyskaj z niej klucz opcją wyżej). Na serwerze Linux oddaj pliki użytkownikowi programu: `sudo chown -R niezapominajka:niezapominajka /var/lib/niezapominajka /var/lib/niezapominajka-klucz`, potem `sudo systemctl start niezapominajka`.
+
+**Szyfrowanie dysku.** Na komputerze z programem włącz szyfrowanie całego dysku: BitLocker w Windows (Ustawienia → Prywatność i zabezpieczenia → Szyfrowanie urządzenia albo Panel sterowania → Szyfrowanie dysków funkcją BitLocker) lub LUKS w Linuksie (opcja „Szyfruj dysk” w instalatorze Ubuntu). Chroni to bazę, załączniki i klucz po kradzieży komputera lub dysku. Szyfruj także dysk USB z kopiami.
 
 ## Zapora sieciowa
 
@@ -313,12 +332,12 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q
 ```
 
-Testy działają na tymczasowych bazach z fikcyjnymi danymi. Sprawdzają także aktualizację z wersji 1.0.2 i 1.1.0.
+Testy działają na tymczasowych bazach z fikcyjnymi danymi. Sprawdzają także aktualizację z wersji 1.0.2, 1.1.0 i 1.1.2, przerwaną aktualizację i próby nadużyć (`testy/test_atak.py`).
 
 ### Budowa lokalna
 
 - Linux: `packaging/linux/build_linux.sh`. Wyniki trafiają do `dist/`.
-- Windows: `packaging\windows\build_windows.bat`. Wymaga Pythona 3.12 i Inno Setup 6. Wyniki trafiają do `dist-win\`.
+- Windows: `packaging\windows\build_windows.bat`. Wymaga Pythona 3.15 i Inno Setup 7. Wyniki trafiają do `dist-win\`.
 
 ### Wsparcie przez GitHub Sponsors
 
