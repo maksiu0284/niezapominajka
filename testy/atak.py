@@ -73,8 +73,9 @@ class Firma:
     """Uruchomiony program z fikcyjną firmą. Pola: s (serwer), wl (przeglądarka właściciela), z (znaczniki),
     konta {nazwa: (login, hasło)}, ids (numery rekordów)."""
 
-    def __init__(self, dane):
+    def __init__(self, dane, host="127.0.0.1"):
         self.dane = Path(dane)
+        self.host = host
         self.z = {k: znacznik(k) for k in ("firma", "polisa", "polisa_nr", "ac", "koszt_opis", "notatka", "zwolnienie",
                                            "urlop", "zalacznik", "zalacznik_nazwa", "zdjecie", "smtp", "token", "bramka",
                                            "podatek", "udt", "usterka", "przeglad")}
@@ -83,7 +84,7 @@ class Firma:
 
     # ------------------------------------------------------------ budowa
     def __enter__(self):
-        self.s = Serwer(self.dane).__enter__()
+        self.s = Serwer(self.dane, host=self.host).__enter__()
         try:
             self._buduj()
         except BaseException:
