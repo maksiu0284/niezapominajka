@@ -1,6 +1,6 @@
 # Publikacja na GitHubie
 
-Komendy są dla Ubuntu. Kod i tag stają się publiczne po kroku 2. Instalatory są niewidoczne dla innych aż do kroku 5.
+Komendy są dla Ubuntu. Gałąź i pull request są publiczne od kroku 2, kod w `main` i tag – po zielonej próbie. Instalatory są niewidoczne dla innych aż do kroku 5.
 
 ## Jednorazowe przygotowanie
 
@@ -12,25 +12,33 @@ gh auth setup-git
 
 Jeśli `gh auth status` pokazuje już konto z zakresami `repo` i `workflow`, pomiń ten krok. Git musi mieć ustawione `user.name` i `user.email`.
 
-## 1. Rozpakowanie i test bez wysyłania
+## 1. Test bez wysyłania
+
+Z kopii git na gałęzi `wydanie-1.2.0` (albo z rozpakowanej paczki źródeł – wtedy tylko ten krok):
 
 ```bash
-mkdir -p "$HOME/Niezapominajka-120" &&
-unzip -q "$(ls -t "$HOME"/Pobrane/*1.2.0*zrodla*.zip | head -1)" -d "$HOME/Niezapominajka-120" &&
-cd "$HOME/Niezapominajka-120/niezapominajka-1.2.0" &&
+cd "$HOME/niezapominajka" && git switch wydanie-1.2.0 &&
 bash wydaj-wersje.sh 1.2.0 --test
 ```
 
-Skrypt sprawdza pliki z sumami, tworzy osobne środowisko i uruchamia testy na fikcyjnych bazach. Nie używa danych firmy.
+Skrypt tworzy osobne środowisko, uruchamia wszystkie testy na fikcyjnych bazach, pip-audit (także paczek tylko dla Windows) i Bandit. Nie używa danych firmy i niczego nie wysyła.
 
-## 2. Wysłanie kodu i tagu
+## 2. Próba w pull requeście, potem kod i tag
 
 ```bash
-cd "$HOME/Niezapominajka-120/niezapominajka-1.2.0" &&
+bash wydaj-wersje.sh 1.2.0 --proba
+gh pr checks wydanie-1.2.0 -R maksiu0284/niezapominajka --watch
+```
+
+Skrypt powtarza testy, wysyła gałąź `wydanie-1.2.0` i otwiera pull request do `main` (po wpisaniu `PROBA-1.2.0`). Przepływ [Instalatory i szkic wydania](https://github.com/maksiu0284/niezapominajka/actions/workflows/wydanie.yml) w trybie próby buduje i sprawdza wszystkie paczki – na Windows także aktualizację z 1.1.2 z zachowaniem danych, HTTPS i odinstalowanie – ale nie tworzy tagu, szkicu ani wydania i ma tylko prawo odczytu. Równolegle idą „Testy programu” i CodeQL.
+
+Dopiero gdy wszystko jest zielone:
+
+```bash
 bash wydaj-wersje.sh 1.2.0
 ```
 
-Skrypt powtarza testy, pobiera świeżą kopię repozytorium, pokazuje zmiany i czeka na wpisanie `WYSLIJ-1.2.0`. Istniejącego tagu nie nadpisuje.
+Skrypt sprawdza, że pull request ma ten sam commit i zieloną próbę, czeka na wpisanie `WYSLIJ-1.2.0`, łączy pull request z `main` i wysyła tag `v1.2.0` na commit połączenia. Istniejącego tagu nie nadpisuje.
 
 ## 3. Budowanie
 
@@ -52,7 +60,7 @@ cd "$HOME/Niezapominajka-120/niezapominajka-1.2.0" &&
 bash opublikuj-wersje.sh 1.2.0 --test
 ```
 
-Skrypt pobiera cztery pliki i sprawdza sumy. Uruchom je na testowym Windows i Linuksie, najlepiej także jako aktualizację poprzedniej wersji na kopii danych. Zachowaj folder i komendę wypisaną na końcu.
+Skrypt pobiera cztery pliki, sprawdza sumy i poświadczenia pochodzenia (`gh attestation verify`). Uruchom je na testowym Windows i Linuksie, najlepiej także jako aktualizację poprzedniej wersji na kopii danych. Zachowaj folder i komendę wypisaną na końcu.
 
 ## 5. Udostępnienie
 
@@ -68,4 +76,4 @@ Tych ustawień nie zmienia żaden skrypt – włącz je sam jako właściciel re
 4. **Ochrona gałęzi main**: Settings → Rules → Rulesets → New branch ruleset → nazwa „main”, Enforcement: Active, Target: Default branch → zaznacz „Restrict deletions”, „Block force pushes”, „Require status checks to pass” (wybierz „Testy”) → Create.
 5. **Akcje**: Settings → Actions → General → „Allow … actions and reusable workflows” z listą: `actions/*, github/codeql-action/*, anchore/sbom-action/*` oraz „Require actions to be pinned to a full-length commit SHA”.
 
-Gałąź robocza wydania 1.2.0 to `wydanie-1.2.0`. Wysłanie jej na GitHub jest potrzebne do zbudowania paczek Windows (`git push origin wydanie-1.2.0`), a po sprawdzeniu – połączenie z `main` i tag `v1.2.0` według kroków wyżej.
+Gałąź robocza wydania 1.2.0 to `wydanie-1.2.0`. Wysyła ją `wydaj-wersje.sh 1.2.0 --proba` (krok 2), a połączenie z `main` i tag – `wydaj-wersje.sh 1.2.0` po zielonej próbie.

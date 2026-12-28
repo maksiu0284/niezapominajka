@@ -10,6 +10,8 @@ Uprawnienia do każdego rodzaju terminu, zgłaszanie usterek pojazdów i maszyn,
 - **HTTPS w sieci lokalnej**: jeden przycisk w Panel → HTTPS (albo `sudo niezapominajka-https wlacz` na serwerze bez ekranu) tworzy lokalny urząd certyfikacji ograniczony do adresów prywatnych i nazw lokalnych. Telefony instalują certyfikat ze strony `/https`, potem właściciel może wymagać HTTPS. Aktualizacja sama nie włącza HTTPS.
 - **Logowanie**: kod instalacyjny w kreatorze, dostęp zdalny tylko z 2FA, alerty o nowych urządzeniach i błędnych hasłach, lista urządzeń, krótszy czas bezczynności właściciela.
 
+- **Poprawka kodu QR logowania dwuetapowego**: w 1.1.2 kod mógł być ucięty i nie dawał się zeskanować. Kto nie mógł włączyć 2FA w 1.1.2, zrobi to teraz.
+
 Pełna lista jest w pliku [CHANGELOG.md](https://github.com/maksiu0284/niezapominajka/blob/v1.2.0/CHANGELOG.md).
 
 ## Który plik pobrać
