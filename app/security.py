@@ -252,7 +252,8 @@ def diff(before_json, after_json):
 
 # ---------- ALERTY BEZPIECZEŃSTWA (Z5, od 1.2.0) ----------
 ALERT_KINDS = {"device": "Nowe urządzenie", "password": "Seria błędnych haseł", "permissions": "Zmiana uprawnień",
-               "backup": "Kopia zapasowa", "backup_old": "Brak świeżej kopii", "remote": "Dostęp zdalny", "2fa": "Logowanie dwuetapowe"}
+               "backup": "Kopia zapasowa", "backup_old": "Brak świeżej kopii", "remote": "Dostęp zdalny", "2fa": "Logowanie dwuetapowe",
+               "https": "HTTPS w sieci lokalnej"}
 
 
 def alert(kind, text, user_id=None, mail=True):

@@ -300,6 +300,12 @@ DEFAULT_SETTINGS = {
     "public_url": "",
     "https_cert": "",
     "https_key": "",
+    # HTTPS w sieci lokalnej (od 1.2.0): off / local (urząd programu) / manual (własny certyfikat)
+    "https_mode": "off",
+    "https_port": "8443",
+    "https_require": "0",
+    "https_owner_tested": "",
+    "https_alerts": "",
     # Logowanie dwuetapowe
     "twofa_enabled": "0",
 }

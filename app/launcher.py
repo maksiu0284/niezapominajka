@@ -13,14 +13,15 @@ import webbrowser
 
 import uvicorn
 
-from . import config, db, kod_instalacyjny, sekrety, services as svc
+from . import config, db, https_lan, kod_instalacyjny, sekrety, services as svc
 
 
 EXIT_NEWER_DATABASE = 3  # ten sam kod w niezapominajka.service (bez ponawiania startu)
 
 
 def local_url():
-    return f"{svc.RUN['scheme']}://localhost:{config.PORT}"
+    """Na tym komputerze program zawsze działa po HTTP (port 8000) – także przy włączonym HTTPS dla sieci."""
+    return f"http://localhost:{config.PORT}"
 
 
 def _port_busy():
@@ -30,17 +31,12 @@ def _port_busy():
 
 
 def _is_ours():
-    """Czy na porcie działa już Niezapominajka (np. druga próba uruchomienia). Zapamiętuje, czy po HTTPS."""
-    for scheme in ("http", "https"):
-        try:
-            import ssl
-            ctx = ssl._create_unverified_context()
-            with urllib.request.urlopen(f"{scheme}://127.0.0.1:{config.PORT}/manifest.webmanifest", timeout=2, context=ctx) as r:
-                svc.RUN["scheme"] = scheme
-                return config.APP_NAME.encode() in r.read(4000)
-        except Exception:  # nosec B112
-            continue
-    return False
+    """Czy na porcie działa już Niezapominajka (np. druga próba uruchomienia)."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{config.PORT}/manifest.webmanifest", timeout=2) as r:
+            return config.APP_NAME.encode() in r.read(4000)
+    except Exception:  # nosec B110
+        return False
 
 
 def _install_code():
@@ -59,17 +55,8 @@ def start_url():
 
 def make_server():
     db.init()
-    cert, key, problem = svc.tls_files(db.get_settings())
-    svc.RUN.update(scheme="https" if cert else "http", problem=problem)
-    if problem:
-        print(f"UWAGA: HTTPS nie działa, program uruchomiono po HTTP. {problem}", file=sys.stderr)
     from .main import app
-    kw = {}
-    if cert:
-        kw.update(ssl_certfile=cert, ssl_keyfile=key)
-    cfg = uvicorn.Config(app, host=config.HOST, port=config.PORT, proxy_headers=True, forwarded_allow_ips="127.0.0.1",
-                         log_level="warning", log_config=None if sys.stdout is None else uvicorn.config.LOGGING_CONFIG, **kw)
-    return uvicorn.Server(cfg)
+    return https_lan.make_http_server(app)
 
 
 def banner():
@@ -78,8 +65,18 @@ def banner():
     code = _install_code()
     if code:
         lines.append(f"Kod instalacyjny do kreatora: {code}  (także w pliku {kod_instalacyjny.path()})")
+    s = db.get_settings()
     if config.HOST not in ("127.0.0.1", "localhost"):
-        lines.append(f"W sieci firmowej (telefon, inne komputery): {svc.lan_url()}")
+        if https_lan.mode(s) != "off":
+            lines.append(f"W sieci firmowej (HTTPS, port {https_lan.port(s)}): "
+                         + (svc.lan_url() if https_lan.STAN["aktywny"] else "nie działa – szczegóły wyżej"))
+            lines.append(f"Instrukcja certyfikatu dla telefonu: {svc.lan_help_url()}")
+            if not https_lan.required(s):
+                lines.append(f"Zwykłe HTTP z sieci nadal działa: http://{svc.lan_address()}:{config.PORT} (hasła bez szyfrowania)")
+        else:
+            lines.append(f"W sieci firmowej (telefon, inne komputery): {svc.lan_url()}")
+    else:
+        lines.append("Tylko ten komputer (nasłuch na 127.0.0.1) – dostęp z sieci przez Tailscale albo Cloudflare.")
     return lines
 
 
@@ -109,10 +106,12 @@ def run_console(open_browser=False):
     except sekrety.KeyProblem as exc:
         print(exc, file=sys.stderr)
         return sekrety.EXIT_KEY_PROBLEM
-    print()
-    for line in banner():
-        print("  " + line)
-    print("  Zatrzymanie: Ctrl+C\n")
+    def _banner():
+        print(flush=True)
+        for line in banner():
+            print("  " + line, flush=True)
+        print("  Zatrzymanie: Ctrl+C\n", flush=True)
+    server.po_starcie = _banner
     if open_browser:
         threading.Timer(1.5, lambda: webbrowser.open(start_url())).start()
     server.run()
@@ -171,10 +170,10 @@ def run_desktop(open_browser=True):
     t = threading.Thread(target=server.run, name="serwer", daemon=True)
     t.start()
     for _ in range(150):
-        if server.started or not t.is_alive():
+        if getattr(server, "gotowy", False) or not t.is_alive():
             break
         time.sleep(0.1)
-    if not server.started:
+    if not getattr(server, "gotowy", False):
         _message(config.APP_NAME, f"Nie udało się uruchomić serwera. Szczegóły w pliku {config.LOG_FILE}.")
         return 1
     if open_browser:
@@ -215,8 +214,12 @@ def _tray(stop):
         threading.Thread(target=_show_address, daemon=True).start()
 
     def _show_address():
+        extra = ""
+        if https_lan.mode() != "off":
+            extra = (f"\n\nCertyfikat dla telefonu (instrukcja): {svc.lan_help_url()}"
+                     + ("" if https_lan.STAN["aktywny"] else f"\nUWAGA: HTTPS nie działa: {https_lan.STAN['problem']}"))
         _message(config.APP_NAME, "Adres dla telefonu i innych komputerów w sieci firmowej:\n\n"
-                 f"{svc.lan_url()}\n\nNa telefonie otwórz go w przeglądarce i wybierz „Dodaj do ekranu głównego”.")
+                 f"{svc.lan_url()}{extra}\n\nNa telefonie otwórz go w przeglądarce i wybierz „Dodaj do ekranu głównego”.")
 
     def quit_app(icon, item):
         icon.visible = False
@@ -261,14 +264,20 @@ def _window(stop):
     e2.insert(0, svc.lan_url())
     e2.configure(state="readonly")
     e2.grid(column=1, row=3, columnspan=2, sticky="we", pady=2)
-    ttk.Label(frm, text=f"Dane: {config.DATA_DIR}", foreground="#65708A").grid(column=0, row=4, columnspan=3, sticky="w", pady=(6, 12))
+    if https_lan.mode() != "off":
+        ttk.Label(frm, text="Certyfikat dla telefonu:").grid(column=0, row=4, sticky="w")
+        e3 = ttk.Entry(frm, width=36)
+        e3.insert(0, svc.lan_help_url() if https_lan.STAN["aktywny"] else "HTTPS nie działa: " + https_lan.STAN["problem"])
+        e3.configure(state="readonly")
+        e3.grid(column=1, row=4, columnspan=2, sticky="we", pady=2)
+    ttk.Label(frm, text=f"Dane: {config.DATA_DIR}", foreground="#65708A").grid(column=0, row=5, columnspan=3, sticky="w", pady=(6, 12))
 
     def quit_app():
         root.destroy()
 
-    ttk.Button(frm, text="Otwórz w przeglądarce", command=lambda: _open_browser(local_url())).grid(column=0, row=5, sticky="w")
-    ttk.Button(frm, text="Folder danych", command=lambda: _open_folder(config.DATA_DIR)).grid(column=1, row=5)
-    ttk.Button(frm, text="Zakończ", command=quit_app).grid(column=2, row=5, sticky="e")
+    ttk.Button(frm, text="Otwórz w przeglądarce", command=lambda: _open_browser(local_url())).grid(column=0, row=6, sticky="w")
+    ttk.Button(frm, text="Folder danych", command=lambda: _open_folder(config.DATA_DIR)).grid(column=1, row=6)
+    ttk.Button(frm, text="Zakończ", command=quit_app).grid(column=2, row=6, sticky="e")
     root.protocol("WM_DELETE_WINDOW", quit_app)
     root.mainloop()
     stop()

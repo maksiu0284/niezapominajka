@@ -214,7 +214,7 @@
 
 {% macro panel_tabs(active) %}
 <nav class="tabs no-print" aria-label="Panel właściciela">
-  {% for href, key, label in [("/panel", "index", "Przegląd"), ("/panel/uzytkownicy", "users", "Użytkownicy"), ("/panel/rodzaje", "cats", "Rodzaje spraw"), ("/panel/pola", "fields", "Własne pola"), ("/panel/ustawienia", "settings", "Ustawienia"), ("/panel/powiadomienia", "notify", "Powiadomienia"), ("/panel/dostep-zdalny", "remote", "Dostęp zdalny"), ("/panel/import", "import", "Import"), ("/panel/kopie", "backups", "Kopie zapasowe"), ("/panel/dziennik", "audit", "Dziennik zdarzeń"), ("/panel/bezpieczenstwo", "alerts", "Alerty")] %}
+  {% for href, key, label in [("/panel", "index", "Przegląd"), ("/panel/uzytkownicy", "users", "Użytkownicy"), ("/panel/rodzaje", "cats", "Rodzaje spraw"), ("/panel/pola", "fields", "Własne pola"), ("/panel/ustawienia", "settings", "Ustawienia"), ("/panel/powiadomienia", "notify", "Powiadomienia"), ("/panel/https", "https", "HTTPS"), ("/panel/dostep-zdalny", "remote", "Dostęp zdalny"), ("/panel/import", "import", "Import"), ("/panel/kopie", "backups", "Kopie zapasowe"), ("/panel/dziennik", "audit", "Dziennik zdarzeń"), ("/panel/bezpieczenstwo", "alerts", "Alerty")] %}
   <a href="{{ href }}" class="{{ 'active' if active == key }}">{{ label }}</a>
   {% endfor %}
 </nav>

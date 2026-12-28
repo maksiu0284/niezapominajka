@@ -6,7 +6,6 @@ import os
 import secrets
 import shutil
 import sqlite3
-import ssl
 import zipfile
 from contextlib import closing
 from datetime import date, datetime, timedelta
@@ -351,35 +350,39 @@ def lan_address():
 
 # ---------- AKTUALIZACJE ----------
 
-# Jak działa uruchomiony serwer. Ustawia launcher przy starcie; adresy w programie mają zgadzać się z serwerem,
-# a nie z ustawieniami zmienionymi później.
-RUN = {"scheme": "http", "problem": ""}
-
-
 def tls_files(settings):
-    """(certyfikat, klucz, problem). Bez działającej pary plików program startuje po HTTP."""
+    """Zgodność wstecz: (certyfikat, klucz, problem) dla ręcznie podanych plików. Od 1.2.0 HTTPS uruchamia
+    moduł https_lan na osobnym porcie i nigdy nie przełącza sieci po cichu na HTTP."""
+    from . import https_lan
     cert, key = settings.get("https_cert") or "", settings.get("https_key") or ""
     if not cert or not key:
         return None, None, ""
-    for path in (cert, key):
-        try:
-            with open(path, "rb"):
-                pass
-        except FileNotFoundError:
-            return None, None, f"Nie znaleziono pliku: {path}"
-        except OSError:
-            return None, None, f"Program nie może odczytać pliku: {path} (sprawdź uprawnienia i położenie)"
-    try:
-        # Klucz z hasłem dałby pytanie w konsoli i zatrzymał start – puste hasło zmienia je w błąd.
-        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key, password=lambda: "")
-    except (OSError, ValueError):
-        return None, None, "Certyfikat i klucz nie pasują do siebie, są uszkodzone albo klucz jest zabezpieczony hasłem."
-    return cert, key, ""
+    problem = https_lan.check_manual(cert, key)
+    return (None, None, problem) if problem else (cert, key, "")
+
+
+def https_active():
+    from . import https_lan
+    return https_lan.STAN["aktywny"]
+
+
+def https_problem():
+    from . import https_lan
+    return https_lan.STAN["problem"]
 
 
 def lan_url():
-    """Adres programu w sieci firmowej, zgodny z tym, jak działa serwer."""
-    return f"{RUN['scheme']}://{lan_address()}:{config.PORT}"
+    """Adres programu dla telefonu i innych komputerów, zgodny z tym, jak działa serwer:
+    https://IP:8443, gdy działa HTTPS, inaczej http://IP:8000."""
+    from . import https_lan
+    if https_lan.STAN["aktywny"]:
+        return f"https://{lan_address()}:{https_lan.STAN['port']}"
+    return f"http://{lan_address()}:{config.PORT}"
+
+
+def lan_help_url():
+    """Strona z instrukcją certyfikatu (przez HTTP – telefon nie ma jeszcze certyfikatu urzędu)."""
+    return f"http://{lan_address()}:{config.PORT}/https"
 
 
 def _version_tuple(v):

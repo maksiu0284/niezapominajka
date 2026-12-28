@@ -25,7 +25,18 @@ def parse_args():
     p.add_argument("--odzyskaj-klucz", metavar="KOPIA.nzk", help="odzyskaj klucz szyfrujący z kopii zaszyfrowanej hasłem i zakończ")
     p.add_argument("--nowy-klucz", action="store_true",
                    help="ostateczność: nowy klucz szyfrujący, zaszyfrowane sekrety zostaną usunięte (trzeba je wpisać od nowa)")
+    p.add_argument("--https", choices=("status", "wlacz", "napraw", "wylacz"),
+                   help="HTTPS w sieci lokalnej: stan (adres, nazwy, ważność, odcisk), włączenie, naprawa, wyłączenie")
+    p.add_argument("--port-https", type=int, help="port HTTPS dla --https wlacz (domyślnie 8443 albo zapisany)")
+    p.add_argument("--bez-qr", action="store_true", help="--https status bez kodu QR w terminalu")
+    p.add_argument("--krotko", action="store_true", help="--https status: tylko adres i odcisk (gdy HTTPS włączony)")
+    p.add_argument("--napraw-https", action="store_true", help="to samo co --https napraw")
+    p.add_argument("--wylacz-https", action="store_true", help="to samo co --https wylacz")
     a = p.parse_args()
+    if a.napraw_https:
+        a.https = "napraw"
+    elif a.wylacz_https:
+        a.https = "wylacz"
     if a.okno is None:
         a.okno = frozen and not a.serwer
     if a.serwer:
@@ -54,6 +65,10 @@ def main():
     if args.odzyskaj_klucz or args.nowy_klucz:
         from app import klucz_cli
         return klucz_cli.recover(args.odzyskaj_klucz) if args.odzyskaj_klucz else klucz_cli.reset()
+
+    if args.https:
+        from app import https_lan
+        return https_lan.cli(args.https, port=args.port_https, qr=not args.bez_qr, short=args.krotko)
 
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     # Wersja okienkowa exe nie ma konsoli – komunikaty trafiają do pliku dziennika.

@@ -112,6 +112,17 @@
   <p class="small">Dostęp spoza firmy konfiguruje właściciel w <strong>Panelu → Dostęp zdalny</strong>. Zalecany jest <strong>Tailscale</strong> (prywatna sieć, bez otwierania portów) albo <strong>Cloudflare Tunnel</strong>. Dostęp zdalny da się włączyć dopiero, gdy wszyscy właściciele mają logowanie dwuetapowe. Program odpowiada tylko pod znanymi adresami; inną nazwę dopiszesz w Panelu → Ustawienia → Bezpieczeństwo. Nie przekierowuj portu 8000 na routerze bez HTTPS.</p>
 </section>
 
+<section class="card card-pad stack" id="https">
+  <h2>{{ icon("lock") }} HTTPS w sieci lokalnej</h2>
+  <ol class="small">
+    <li>Właściciel naciska w <strong>Panelu → HTTPS</strong> „Włącz HTTPS w sieci lokalnej” (hasło i kod 2FA). Program sam tworzy lokalny urząd certyfikacji i certyfikat – nic nie trzeba przygotowywać ani instalować na komputerze z programem. Na serwerze Linux bez ekranu: <code>sudo niezapominajka-https wlacz</code>, a stan i odcisk: <code>sudo niezapominajka-https status</code>.</li>
+    <li>Na każdym telefonie i komputerze otwórz <code>http://adres-serwera:8000/https</code> (albo zeskanuj kod QR z panelu), porównaj odcisk SHA-256 z ekranem komputera z programem i zainstaluj certyfikat urzędu według instrukcji na tej stronie (Android, Windows). Potem używaj adresu <code>https://adres-serwera:8443</code> i dodaj go ponownie do ekranu głównego. Adres kalendarza też trzeba skopiować od nowa.</li>
+    <li>Gdy wszystkie urządzenia działają przez HTTPS, właściciel włącza „Wymagaj HTTPS”. Zwykłe HTTP z sieci pokazuje wtedy tylko instrukcję i certyfikat. Na komputerze z programem <code>http://localhost:8000</code> działa dalej (Tailscale, Cloudflare, naprawa); na serwerze bez ekranu – przez tunel <code>ssh -L 8001:localhost:8000 UZYTKOWNIK@ADRES</code> i adres <code>http://localhost:8001</code>.</li>
+    <li>Urząd może potwierdzać wyłącznie adresy prywatne, nazwy lokalne i nazwy tego serwera – nie podszyje się pod inne strony. Certyfikat serwera program odnawia sam (przed końcem ważności i po zmianie adresu komputera). Zalecany stały adres IP serwera (rezerwacja DHCP w routerze).</li>
+    <li>Gdy HTTPS nie działa (np. uszkodzony plik), program <strong>nie</strong> wraca po cichu do HTTP – właściciel widzi przyczynę na komputerze z programem i przycisk „Napraw HTTPS”, albo używa <code>--napraw-https</code> / <code>sudo niezapominajka-https napraw</code>.</li>
+  </ol>
+</section>
+
 <section class="card card-pad stack" id="konta">
   <h2>{{ icon("key") }} Konta i bezpieczeństwo</h2>
   <ul class="small">
@@ -125,7 +136,7 @@
     <li>Wylogowanie działa od razu na serwerze. W <strong>Moim profilu</strong> możesz wylogować się na wszystkich urządzeniach, a właściciel może to zrobić dla dowolnego konta w panelu. Zmiana hasła wylogowuje pozostałe urządzenia. Lista zalogowanych urządzeń pozwala wylogować jedno z nich. Sesja wygasa po 12 godzinach, a właściciela program wylogowuje po 30 minutach bezczynności.</li>
     <li>Login, e-mail, hasło i logowanie dwuetapowe <strong>głównego właściciela</strong> zmienia tylko on sam. Gdy zapomni hasła, korzysta z kodu odzyskiwania – przechowuj go bezpiecznie.</li>
     <li>Załączniki: program sprawdza zawartość pliku, a nie tylko rozszerzenie. Plik, którego treść nie pasuje do rozszerzenia (np. strona HTML udająca zdjęcie), zostanie odrzucony. W przeglądarce otwierają się tylko zdjęcia i PDF, reszta jest pobierana.</li>
-    <li>W sieci lokalnej program działa przez zwykłe HTTP – hasła nie są szyfrowane w drodze. Spoza firmy łącz się tylko przez HTTPS (Tailscale, Cloudflare lub własny certyfikat).</li>
+    <li>Bez HTTPS program w sieci lokalnej działa przez zwykłe HTTP – hasła nie są szyfrowane w drodze. Właściciel włącza szyfrowanie w <strong>Panelu → HTTPS</strong> (niżej). Spoza firmy łącz się tylko przez HTTPS (Tailscale, Cloudflare).</li>
     <li><strong>Wersja przenośna</strong> trzyma dane w folderze <code>dane</code> obok programu. Chronią je tylko uprawnienia tego folderu, dlatego umieść program w miejscu dostępnym wyłącznie dla Ciebie. Na wspólnym komputerze lepszy jest instalator.</li>
     <li><strong>Logowanie dwuetapowe</strong> włącza właściciel w Ustawieniach. Wtedy jest obowiązkowe dla właścicieli, a użytkownicy mogą je włączyć w profilu. Zgubiony telefon: inny właściciel wyłącza je w karcie konta, a główny właściciel używa kodu odzyskiwania.</li>
   </ul>

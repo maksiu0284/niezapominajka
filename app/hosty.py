@@ -6,7 +6,8 @@ cudzą nazwą domeny. Dozwolone są:
 - localhost, nazwa komputera (także z .local i pełna nazwa),
 - adres z dostępu zdalnego (Panel → Dostęp zdalny, np. nazwa Tailscale albo domena Cloudflare),
 - nazwy wpisane ręcznie w Panel → Ustawienia → Bezpieczeństwo.
-Naprawa, gdy właściciel się zablokuje: http://localhost:PORT działa zawsze.
+Naprawa, gdy właściciel się zablokuje: http://localhost:PORT działa zawsze (serwer bez ekranu: tunel
+ssh -L 8001:localhost:PORT UZYTKOWNIK@ADRES i http://localhost:8001).
 """
 import ipaddress
 import socket

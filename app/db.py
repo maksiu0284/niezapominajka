@@ -456,6 +456,8 @@ NEW_COLUMNS = {
     "terms": [("category_id", "INTEGER REFERENCES categories(id) ON DELETE SET NULL")],
     "categories": [("responsible_employee_id", "INTEGER REFERENCES employees(id) ON DELETE SET NULL")],
     "users": [("calendar_token_hash", "TEXT")],
+    # od 1.2.0: którą drogą powstała sesja (https / lokalny / http) – sesje z sieci przez HTTP kończą się po „Wymagaj HTTPS”
+    "sessions": [("kanal", "TEXT")],
 }
 # Kolumny dodawane po tabelach, do których się odwołują (zgłoszenia usterek).
 NEW_COLUMNS_LATE = {"attachments": [("defect_id", "INTEGER REFERENCES defect_reports(id) ON DELETE CASCADE")]}
@@ -555,6 +557,19 @@ def _upgrade_120(c):
                 c.execute("INSERT OR IGNORE INTO user_access(user_id,key,level) VALUES(?,?,?)", (u["id"], key, lvl))
 
 
+def _upgrade_https(c):
+    """1.2.0: własny certyfikat z wcześniejszych wersji działał na porcie programu i wyłączał HTTP dla sieci.
+    Teraz działa na osobnym porcie HTTPS; żeby nie otworzyć sieci na zwykłe HTTP, wymóg HTTPS zostaje włączony.
+    Aktualizacja sama nie włącza HTTPS, gdy własnego certyfikatu nie było."""
+    if c.execute("SELECT 1 FROM settings WHERE key='https_mode'").fetchone():
+        return
+    row = c.execute("SELECT value FROM settings WHERE key='https_cert'").fetchone()
+    key = c.execute("SELECT value FROM settings WHERE key='https_key'").fetchone()
+    if row and row[0] and key and key[0]:
+        for k, v in (("https_mode", "manual"), ("https_require", "1"), ("https_owner_tested", "aktualizacja")):
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (k, v))
+
+
 _ready = None  # plik bazy przygotowany w tym procesie
 
 
@@ -606,6 +621,7 @@ def init():
                 # Tylko testy: symulacja awarii w trakcie aktualizacji bazy (np. zanik prądu).
                 raise RuntimeError("Przerwana aktualizacja bazy (test).")
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        _upgrade_https(c)
         for k, v in config.DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
         if not c.execute("SELECT 1 FROM categories LIMIT 1").fetchone():

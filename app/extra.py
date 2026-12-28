@@ -415,10 +415,9 @@ async def remote_save(request: Request):
     c = ctx(request)
     c.require_owner()
     form = await form_data(request)
-    before = {k: c.settings.get(k) for k in ("remote_mode", "public_url", "https_cert", "https_key")}
+    before = {k: c.settings.get(k) for k in ("remote_mode", "public_url")}
     mode = form.get("remote_mode") if form.get("remote_mode") in config.REMOTE_MODES else "off"
     url = (form.get("public_url") or "").strip().rstrip("/")
-    cert, key = (form.get("https_cert") or "").strip(), (form.get("https_key") or "").strip()
     errors = []
     if mode != (c.settings.get("remote_mode") or "off") or url != (c.settings.get("public_url") or ""):
         err = reauth_error(request, c, form)
@@ -430,24 +429,15 @@ async def remote_save(request: Request):
             errors.append(missing)
     if url and not url.startswith(("https://", "http://")):
         errors.append("Adres publiczny musi zaczynać się od https://")
-    if bool(cert) != bool(key):
-        errors.append("Podaj oba pliki: certyfikat i klucz – albo żaden.")
-    if cert and key:
-        problem = svc.tls_files({"https_cert": cert, "https_key": key})[2]
-        if problem:
-            errors.append(problem)
     if errors:
-        c.settings.update(remote_mode=mode, public_url=url, https_cert=cert, https_key=key)
+        c.settings.update(remote_mode=mode, public_url=url)
         return render(request, "panel/remote.html", c, modes=config.REMOTE_MODES, st=_remote_status(), errors=errors,
                       port=config.PORT, lan=svc.lan_url(), output=None)
-    restart = (cert, key) != (c.settings.get("https_cert") or "", c.settings.get("https_key") or "")
-    for k, v in {"remote_mode": mode, "public_url": url, "https_cert": cert, "https_key": key}.items():
+    for k, v in {"remote_mode": mode, "public_url": url}.items():
         db.set_setting(k, v)
     c.audit("remote", None, "dostęp zdalny", None, f"Dostęp zdalny: {config.REMOTE_MODES[mode]}", before,
-            {"remote_mode": mode, "public_url": url, "https_cert": cert, "https_key": key})
+            {"remote_mode": mode, "public_url": url})
     msg = "Zapisano ustawienia dostępu zdalnego."
-    if restart:
-        msg += " Zmiana certyfikatu HTTPS zadziała po ponownym uruchomieniu programu."
     if mode != before.get("remote_mode"):
         security.alert("remote", f"{c.user['username']} zmienił(a) dostęp zdalny: {config.REMOTE_MODES[mode]}.")
     hosty.reset_cache()
@@ -485,9 +475,8 @@ async def remote_tailscale(request: Request):
         if problem:
             flash(request, problem, "error")
             return go("/panel/dostep-zdalny")
-        # Własny certyfikat programu jest na inną nazwę niż 127.0.0.1, dlatego Tailscale go tu nie sprawdza.
-        scheme = "https+insecure" if svc.RUN["scheme"] == "https" else "http"
-        code, out = _run([ts, "serve", "--bg", f"{scheme}://127.0.0.1:{config.PORT}"], timeout=30)
+        # Port programu na tym komputerze zawsze działa po HTTP (od 1.2.0 HTTPS dla sieci jest na osobnym porcie).
+        code, out = _run([ts, "serve", "--bg", f"http://127.0.0.1:{config.PORT}"], timeout=30)
     else:
         # Wyłączamy tylko własne udostępnienie; „reset” usunąłby też inne usługi tego komputera.
         ours = _ts_serves_us(ts)

@@ -36,6 +36,8 @@ MAX_TOTAL = 20 * 1024 ** 3      # 20 GB po rozpakowaniu
 MAX_RATIO = 200                 # rozpakowany / spakowany (ochrona przed „bombą”)
 KEY_IN_ZIP = "klucz/" + sekrety.KEY_FILE
 
+HTTPS_IN_ZIP = tuple(f"https/{n}" for n in ("urzad.crt", "urzad.key", "serwer.crt", "serwer.key"))
+
 maintenance = threading.Event()  # trwa przywracanie – inne żądania czekają (503)
 _lock = threading.Lock()
 
@@ -200,6 +202,10 @@ def create(label="auto", *, password=None):
                         z.write(f, f"zalaczniki/{f.name}")
                 if encrypted:
                     z.writestr(KEY_IN_ZIP, base64.b64encode(sekrety.current_key()).decode() + "\n")
+                    # Urząd HTTPS tylko w części zaszyfrowanej – po przeniesieniu telefony nie wymagają zmian.
+                    from . import https_lan
+                    for f in https_lan.backup_files():
+                        z.write(f, f"https/{f.name}")
             if encrypted:
                 out = config.BACKUP_DIR / f"kopia-{stamp}-{label}.nzk"
                 part = tmp / "kopia.nzk"
@@ -351,7 +357,7 @@ def _safe_names(z: zipfile.ZipFile):
         if n.endswith("/"):
             continue
         parts = n.split("/")
-        ok = (n in (config.DB_NAME, "manifest.json", KEY_IN_ZIP)
+        ok = (n in (config.DB_NAME, "manifest.json", KEY_IN_ZIP) or n in HTTPS_IN_ZIP
               or (len(parts) == 2 and parts[0] == "zalaczniki" and parts[1] and parts[1] not in (".", "..")
                   and "\\" not in parts[1] and ":" not in parts[1] and not parts[1].startswith(".")))
         if not ok or n.startswith("/") or ".." in parts:
@@ -481,10 +487,23 @@ def restore(work: Path):
             if config.UPLOAD_DIR.exists():
                 os.replace(config.UPLOAD_DIR, aside / "zalaczniki")
                 moved.append("zalaczniki")
+            from . import https_lan
+            https_dir = https_lan.folder()
+            if (out / "https").is_dir() and https_dir.exists():
+                os.replace(https_dir, aside / "https")
+                moved.append("https")
             shutil.copyfile(out / config.DB_NAME, config.DB_PATH)
             shutil.copytree(out / "zalaczniki", config.UPLOAD_DIR)
+            if (out / "https").is_dir():
+                shutil.copytree(out / "https", https_dir, dirs_exist_ok=True)
+                if os.name == "posix":
+                    os.chmod(https_dir, 0o700)
+                    for f in https_dir.iterdir():
+                        os.chmod(f, 0o600)
             if (out / KEY_IN_ZIP).exists():
                 sekrety.install_key(base64.b64decode((out / KEY_IN_ZIP).read_text().strip()))
+                if not (out / "https").is_dir():
+                    https_lan.reencrypt(old_key, sekrety.current_key())
             db._ready = None
             db.init()
             db.execute("DELETE FROM sessions")  # po przywróceniu wszyscy logują się od nowa
@@ -493,8 +512,13 @@ def restore(work: Path):
             for p in (config.DB_PATH, Path(str(config.DB_PATH) + "-wal"), Path(str(config.DB_PATH) + "-shm")):
                 p.unlink(missing_ok=True)
             shutil.rmtree(config.UPLOAD_DIR, ignore_errors=True)
+            from . import https_lan
+            if "https" in moved:
+                shutil.rmtree(https_lan.folder(), ignore_errors=True)
             for name in moved:
                 os.replace(aside / name, config.DATA_DIR / name if name != "zalaczniki" else config.UPLOAD_DIR)
+            if "https" not in moved and sekrety.current_key() != old_key:
+                https_lan.reencrypt(sekrety.current_key(), old_key)
             sekrety.install_key(old_key)
             db._ready = None
             db.init()

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1F3B70">
+<meta name="robots" content="noindex">
+<title>Bezpieczne połączenie · {{ APP_NAME }}</title>
+<link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/app.css?v={{ ASSET_V }}">
+<script src="/static/js/theme.js?v={{ ASSET_V }}"></script>
+</head>
+<body>
+<main class="auth">
+  <div class="auth-card" style="max-width:720px">
+    <div class="auth-brand">
+      <span class="brand-mark" style="width:48px;height:48px"><img src="/static/icons/icon-192.png" alt="" width="48" height="48"></span>
+      <div><strong>{{ APP_NAME }}</strong><small>Bezpieczne połączenie (HTTPS)</small></div>
+    </div>
+    {% if info.broken %}
+    <div class="notice notice-warn"><span class="grow small">HTTPS chwilowo nie działa. Program z sieci jest niedostępny, dopóki właściciel go nie naprawi. Zwykłe HTTP nie zostało przywrócone.</span></div>
+    {% endif %}
+    {% if gate %}
+    <div class="notice"><span class="grow small">Ten adres przyjmuje tylko połączenia HTTPS. {% if calendar %}Adres kalendarza też się zmienił – w profilu programu (przez HTTPS) skopiuj nowy adres subskrypcji i podaj go w aplikacji kalendarza.{% else %}Logowanie i formularze działają wyłącznie pod adresem HTTPS.{% endif %}</span></div>
+    {% endif %}
+    <h1>Przejdź do bezpiecznego adresu</h1>
+    <p><a class="btn btn-primary" href="{{ target }}" rel="noopener">{{ target }}</a></p>
+    <p class="small">Jeśli przeglądarka ostrzega przed certyfikatem, to urządzenie nie ma jeszcze certyfikatu urzędu. Zainstaluj go raz według kroków niżej. Nie klikaj „Kontynuuj mimo to”.</p>
+
+    {% if info.ca %}
+    <h2 class="mt-4">1. Sprawdź odcisk certyfikatu</h2>
+    <p class="small">Odcisk SHA-256 certyfikatu urzędu:</p>
+    <div class="code-box" style="word-break:break-all">{{ info.ca.fingerprint }}</div>
+    <p class="small"><strong>Porównaj go z ekranem komputera z programem</strong> (Panel → HTTPS). Na serwerze bez ekranu właściciel odczyta go poleceniem <code>sudo niezapominajka-https status</code> albo w panelu otwartym przez tunel <code>ssh -L 8001:localhost:8000 UZYTKOWNIK@ADRES</code> i adres <code>http://localhost:8001/panel/https</code>. Ta strona przyszła przez nieszyfrowane HTTP i mogła zostać podmieniona – jeśli odcisk się różni, nie instaluj certyfikatu.</p>
+    <p><a class="btn" href="/https/ca.crt">Pobierz certyfikat urzędu (niezapominajka-urzad.crt)</a></p>
+    <p class="xs muted">Plik zawiera wyłącznie publiczny certyfikat. Urząd może potwierdzać tylko adresy w sieci lokalnej i nazwy tego serwera – nie podszyje się pod banki ani inne strony. Ważny do {{ info.ca.until.strftime("%Y-%m-%d") }}.</p>
+
+    <h2 class="mt-4">2. Android</h2>
+    <ol class="small">
+      <li>Pobierz plik przyciskiem wyżej (zapisze się w „Pobrane”).</li>
+      <li>Otwórz <strong>Ustawienia → Bezpieczeństwo i prywatność → Więcej ustawień zabezpieczeń → Szyfrowanie i dane logowania → Zainstaluj certyfikat → Certyfikat CA</strong> (nazwy różnią się między telefonami; wyszukaj w ustawieniach „certyfikat CA”).</li>
+      <li>Potwierdź ostrzeżenie „Zainstaluj mimo to”, wybierz plik <code>niezapominajka-urzad.crt</code>.</li>
+      <li>Otwórz w Chrome adres <code>{{ target }}</code> i zaloguj się.</li>
+      <li>Skrót na ekranie głównym dodany wcześniej dla adresu http trzeba usunąć i dodać ponownie (menu ⋮ → „Dodaj do ekranu głównego”) – to nowy adres.</li>
+    </ol>
+    <p class="xs muted">Chrome na Androidzie korzysta z certyfikatów zainstalowanych przez użytkownika. Wiele innych aplikacji (np. część aplikacji kalendarza) ich nie używa.</p>
+
+    <h2 class="mt-4">3. Windows</h2>
+    <ol class="small">
+      <li>Pobierz plik i kliknij go dwukrotnie → <strong>Zainstaluj certyfikat</strong> → „Bieżący użytkownik” → „Umieść wszystkie certyfikaty w następującym magazynie” → <strong>Zaufane główne urzędy certyfikacji</strong> → Zakończ → Tak.</li>
+      <li>Albo w PowerShell: <code>certutil -user -addstore Root $env:USERPROFILE\Downloads\niezapominajka-urzad.crt</code></li>
+      <li>Uruchom ponownie przeglądarkę (Edge, Chrome). Firefox: Ustawienia → Prywatność i bezpieczeństwo → Certyfikaty → Wyświetl certyfikaty → Organizacje → Importuj (albo włącz zaufanie do certyfikatów systemu).</li>
+    </ol>
+
+    <h2 class="mt-4">Kalendarz</h2>
+    <p class="small">Adres subskrypcji kalendarza zmienia się na https – skopiuj go ponownie w profilu programu. Kalendarze, które pobierają dane przez internet (np. Kalendarz Google w przeglądarce), nie dostaną się do programu w sieci lokalnej niezależnie od certyfikatu. Outlook na Windows z zainstalowanym certyfikatem powinien działać; aplikacje kalendarza na Androidzie zwykle nie ufają certyfikatom użytkownika – wtedy użyj eksportu do pliku .ics.</p>
+
+    <h2 class="mt-4">Usunięcie certyfikatu</h2>
+    <ul class="small">
+      <li><strong>Android:</strong> Ustawienia → Bezpieczeństwo → Szyfrowanie i dane logowania → Zaufane dane logowania → karta <strong>Użytkownik</strong> → „Niezapominajka – urzad lokalny” → Usuń.</li>
+      <li><strong>Windows:</strong> <code>certmgr.msc</code> → Zaufane główne urzędy certyfikacji → Certyfikaty → „Niezapominajka - urzad lokalny” → Usuń. Albo: <code>certutil -user -delstore Root "Niezapominajka - urzad lokalny"</code> (pełną nazwę widać w certmgr).</li>
+    </ul>
+    <p class="xs muted">Po utworzeniu nowego urzędu stary pozostaje zaufany na urządzeniu, dopóki go nie usuniesz.</p>
+    {% else %}
+    <p class="small">Program używa certyfikatu podanego przez właściciela. Jeśli przeglądarka go nie zna, zapytaj właściciela.</p>
+    {% endif %}
+  </div>
+  <p class="auth-foot">{{ APP_NAME }}</p>
+</main>
+</body>
+</html>

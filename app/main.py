@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile
 
-from . import access, config, db, files, history as hist, hosty, kod_instalacyjny, kopie, leave, notify, security, sekrety, services as svc, sessions, totp
+from . import access, config, db, files, history as hist, hosty, https_lan, kod_instalacyjny, kopie, leave, notify, security, sekrety, services as svc, sessions, totp
 
 # ======================================================================
 #  START APLIKACJI
@@ -75,6 +75,10 @@ def _worker():
                             pass
         except Exception as exc:  # zadania w tle nie mogą zatrzymać programu
             print("Błąd zadania w tle:", exc)
+        try:
+            https_lan.worker_tick(tick)  # odnawianie certyfikatu i przypomnienia o ważności (od 1.2.0)
+        except Exception as exc:
+            print("Błąd zadania HTTPS:", exc)
         tick += 1
         time.sleep(60)
 
@@ -102,6 +106,57 @@ def _host_ok(scope):
     return False
 
 
+GATE_HEADERS = [(b"content-type", b"text/html; charset=utf-8"), (b"cache-control", b"no-store"),
+                (b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"),
+                (b"referrer-policy", b"no-referrer")]
+
+
+def _https_target(scope, path="/"):
+    """Adres HTTPS dla przekierowania: ta sama nazwa (sprawdzona listą dozwolonych), port HTTPS."""
+    host = ""
+    for k, v in scope.get("headers") or []:
+        if k == b"host":
+            host = hosty.host_name(v.decode("latin-1"))
+    host = host or svc.lan_address()
+    if ":" in host:
+        host = f"[{host}]"
+    return f"https://{host}:{https_lan.port()}{path}"
+
+
+async def _https_gate(scope, send):
+    method = scope.get("method") or "GET"
+    path = scope.get("path") or "/"
+    if method in ("GET", "HEAD") and path == "/https/ca.crt" and https_lan.mode() == "local":
+        pem = https_lan.ca_cert_pem()
+        if pem:
+            await send({"type": "http.response.start", "status": 200, "headers": [
+                (b"content-type", b"application/x-x509-ca-cert"), (b"cache-control", b"no-store"),
+                (b"x-content-type-options", b"nosniff"),
+                (b"content-disposition", b'attachment; filename="niezapominajka-urzad.crt"')]})
+            await send({"type": "http.response.body", "body": b"" if method == "HEAD" else pem})
+            return
+    if method not in ("GET", "HEAD"):
+        body = ("<!doctype html><meta charset=utf-8><title>Tylko HTTPS</title><p>Ten adres przyjmuje tylko "
+                "połączenia HTTPS. Nic nie zostało zapisane. Otwórz adres HTTPS programu.</p>").encode()
+        await send({"type": "http.response.start", "status": 403, "headers": GATE_HEADERS})
+        await send({"type": "http.response.body", "body": body})
+        return
+    target = _https_target(scope, "/" if path.startswith(("/kalendarz/", "/https")) else path)
+    body = templates.get_template("https_info.html").render(
+        gate=True, target=target, calendar=path.startswith("/kalendarz/"), info=_public_https_info(),
+        port=config.PORT, APP_NAME=config.APP_NAME, ASSET_V=ASSET_V, csrf="", settings={}, user=None).encode()
+    await send({"type": "http.response.start", "status": 200, "headers": GATE_HEADERS + [
+        (b"content-security-policy", PAGE_CSP.encode())]})
+    await send({"type": "http.response.body", "body": b"" if method == "HEAD" else body})
+
+
+def _public_https_info():
+    """Tylko dane publiczne: odcisk urzędu, ważność, port. Bez nazw firmy i kluczy."""
+    i = https_lan.info()
+    return {"mode": i["mode"], "port": i["port"], "ca": i["ca"], "active": i["active"],
+            "broken": i["mode"] != "off" and not i["active"]}
+
+
 class SecurityHeadersMiddleware:
     """Nagłówki bezpieczeństwa dla każdej odpowiedzi; strony po zalogowaniu nie trafiają do pamięci podręcznej."""
 
@@ -117,10 +172,19 @@ class SecurityHeadersMiddleware:
         if not _host_ok(scope):
             body = ("<!doctype html><meta charset=utf-8><title>Nieznany adres</title><p>Ten adres serwera nie jest na liście "
                     "dozwolonych. Właściciel może go dodać w Panel → Ustawienia → Bezpieczeństwo (na komputerze z programem "
-                    "zawsze działa http://localhost).</p>").encode()
+                    "zawsze działa http://localhost; serwer bez ekranu: tunel ssh -L 8001:localhost:8000 UZYTKOWNIK@ADRES "
+                    "i adres http://localhost:8001).</p>").encode()
             await send({"type": "http.response.start", "status": 400,
                         "headers": [(b"content-type", b"text/html; charset=utf-8"), (b"cache-control", b"no-store")]})
             await send({"type": "http.response.body", "body": body})
+            return
+        if https_lan.from_network_http(scope) and https_lan.required():
+            # Wymagany HTTPS: zwykłe HTTP z sieci dostaje tylko instrukcję i publiczny certyfikat urzędu.
+            # Bez sesji, bez formularzy, bez tokenu kalendarza i bez nazwy firmy.
+            if scope.get("method") in ("GET", "HEAD") and path.startswith("/static/"):
+                await self.app(scope, receive, send)
+                return
+            await _https_gate(scope, send)
             return
         hsts = scope.get("scheme") == "https" and db.get_settings().get("hsts") == "1"
         if kopie.maintenance.is_set() and not static:
@@ -169,7 +233,8 @@ templates.env.globals.update(
     APP_TAGLINE=config.APP_TAGLINE, HOMEPAGE=config.HOMEPAGE, SPONSOR_URL=config.SPONSOR_URL,
     AUTHOR=config.AUTHOR, AUTHOR_EMAIL=config.AUTHOR_EMAIL, USER_CHANNELS=config.USER_CHANNELS,
     update_available=svc.update_available, REMOTE_MODES=config.REMOTE_MODES,
-    lan_url=svc.lan_url, https_problem=lambda: svc.RUN["problem"],
+    lan_url=svc.lan_url, https_problem=svc.https_problem, https_active=svc.https_active,
+    https_mode=https_lan.mode, lan_help_url=svc.lan_help_url,
     LEAVE_KINDS=config.LEAVE_KINDS, FILE_CATEGORIES=config.FILE_CATEGORIES, history_kinds=hist.kinds, SECTIONS={**config.MODULES, **config.HISTORY_SECTIONS},
     reveal=lambda field, value: db.reveal(field, value),
     sessions_of=lambda uid, current=None: sessions.list_user_sessions(uid, current),
@@ -299,6 +364,13 @@ def ctx(request, allow_password_change=False):
     if (settings.get("twofa_enabled") == "1" and user["role"] == "owner" and not user["totp_enabled"]
             and not allow_password_change and not request.url.path.startswith("/profil/2fa")):
         raise Redirect("/profil/2fa?wymagane=1")
+    if (user["role"] == "owner" and not settings.get("https_owner_tested")
+            and https_lan.direct_tls_from_network(request.scope)):
+        # Warunek „Wymagaj HTTPS”: właściciel połączył się przez HTTPS z innego urządzenia.
+        db.set_setting("https_owner_tested", db.now_str())
+        settings["https_owner_tested"] = db.now_str()
+        security.audit(user, "https", None, "https", None, "Pierwsze połączenie właściciela przez HTTPS z innego urządzenia",
+                       ip=client_ip(request))
     return Ctx(request, user, access.load_module_perms(user), settings)
 
 
@@ -2711,6 +2783,10 @@ async def backup_restore_apply(request: Request):
                    f"Przywrócono kopię zapasową (firma: {preview.get('company', '')}, z dnia {preview.get('created', '?')}). "
                    f"Kopia stanu sprzed przywrócenia: {safety.name}")
     security.alert("backup", f"{user['username']} przywrócił(a) kopię zapasową. Wszyscy zostali wylogowani.", mail=True)
+    try:
+        await https_lan.sterownik.restart_here()  # urząd z kopii, certyfikat na adresy tego komputera
+    except Exception as exc:
+        print("HTTPS po przywróceniu kopii:", exc)
     request.session.clear()  # ta sesja też – żeby jej nie zapisać ponownie po przywróceniu
     return go("/logowanie")
 
@@ -2718,7 +2794,7 @@ async def backup_restore_apply(request: Request):
 # ---------- Dziennik zdarzeń ----------
 
 AUDIT_ACTIONS = {
-    "create": "Dodanie", "update": "Zmiana", "delete": "Usunięcie", "done": "Wykonanie", "reopen": "Cofnięcie wykonania",
+    "https": "HTTPS", "create": "Dodanie", "update": "Zmiana", "delete": "Usunięcie", "done": "Wykonanie", "reopen": "Cofnięcie wykonania",
     "notify": "Powiadomienie", "upload": "Dodanie pliku", "login": "Logowanie", "logout": "Wylogowanie",
     "login_failed": "Nieudane logowanie", "password": "Zmiana hasła", "password_reset": "Hasło tymczasowe",
     "recovery": "Odzyskanie konta", "recovery_code": "Nowy kod odzyskiwania", "unlock": "Odblokowanie konta",
@@ -2801,6 +2877,8 @@ AUDIT_LABELS = {
     "android_user": "Bramka w telefonie – login", "android_password": "Bramka w telefonie – hasło",
     "remote_mode": "Dostęp zdalny", "public_url": "Adres publiczny", "https_cert": "Plik certyfikatu",
     "https_key": "Plik klucza", "twofa_enabled": "Logowanie dwuetapowe",
+    "https_mode": "HTTPS w sieci lokalnej", "https_port": "Port HTTPS", "https_require": "Wymagaj HTTPS",
+    "https_owner_tested": "Właściciel połączył się przez HTTPS", "https_alerts": "Przypomnienia o certyfikacie",
 }
 YES_NO = {"is_primary", "active", "must_change_password", "totp_enabled", "required", "leave_carry_first", "setup_done",
           "update_check", "notify_enabled", "notify_stage_soon", "notify_stage_urgent", "notify_stage_overdue",
@@ -2809,7 +2887,7 @@ VALUE_LABELS = {
     "role": {"owner": "właściciel", "user": "użytkownik"}, "field_type": {"text": "tekst", "number": "liczba", "date": "data"},
     "smtp_security": {"starttls": "STARTTLS", "ssl": "SSL/TLS", "none": "bez szyfrowania"},
     "android_mode": {"local": "sieć firmowa", "cloud": "chmura"}, "sms_provider": config.SMS_PROVIDERS,
-    "remote_mode": config.REMOTE_MODES, "module": {k: m["label"] for k, m in {**config.MODULES, **config.HISTORY_SECTIONS}.items()},
+    "remote_mode": config.REMOTE_MODES, "https_mode": https_lan.MODES, "https_require": {"0": "nie", "1": "tak"}, "module": {k: m["label"] for k, m in {**config.MODULES, **config.HISTORY_SECTIONS}.items()},
 }
 
 
@@ -2993,3 +3071,5 @@ from . import extra  # noqa: E402,F401
 from . import kadry  # noqa: E402
 # Zgłaszanie usterek pojazdów i maszyn (od 1.2.0).
 from . import defects  # noqa: E402
+# HTTPS w sieci lokalnej: panel i instrukcja dla telefonu (od 1.2.0).
+from . import https_panel  # noqa: E402,F401
